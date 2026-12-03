@@ -1,13 +1,75 @@
-# Langages ciblés. "phase" = phase du cahier des charges où le support est développé.
+# Langages pris en charge par le moteur d'analyse.
+# Ajouter un langage = ajouter un bloc ici (+ un adaptateur plus tard).
 languages:
-  python:     { extensions: [".py"],                        phase: 2, enabled: true }
-  javascript: { extensions: [".js", ".jsx", ".mjs"],        phase: 2, enabled: true }
-  typescript: { extensions: [".ts", ".tsx"],                phase: 2, enabled: true }
-  java:       { extensions: [".java"],                      phase: 2, enabled: true }
-  c:          { extensions: [".c", ".h"],                   phase: later, enabled: false }
-  cpp:        { extensions: [".cpp", ".cc", ".hpp"],        phase: later, enabled: false }
-  csharp:     { extensions: [".cs"],                        phase: later, enabled: false }
-  go:         { extensions: [".go"],                        phase: later, enabled: false }
-  php:        { extensions: [".php"],                       phase: later, enabled: false }
-  ruby:       { extensions: [".rb"],                        phase: later, enabled: false }
-  rust:       { extensions: [".rs"],                        phase: later, enabled: false }
+  python:
+    display_name: Python
+    extensions: [".py", ".pyi"]
+    config_files: ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]
+  javascript:
+    display_name: JavaScript
+    extensions: [".js", ".jsx", ".mjs", ".cjs"]
+    config_files: ["package.json"]
+  typescript:
+    display_name: TypeScript
+    extensions: [".ts", ".tsx", ".mts", ".cts"]
+    config_files: ["tsconfig.json"]
+  java:
+    display_name: Java
+    extensions: [".java"]
+    config_files: ["pom.xml", "build.gradle", "build.gradle.kts"]
+  c:
+    display_name: C
+    # Limite connue : les .h sont ambigus (C ou C++), ils sont rattachés à C par défaut.
+    extensions: [".c", ".h"]
+    config_files: []
+  cpp:
+    display_name: C++
+    extensions: [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"]
+    config_files: ["CMakeLists.txt"]
+  csharp:
+    display_name: C#
+    extensions: [".cs"]
+    config_files: ["Directory.Build.props"]
+  go:
+    display_name: Go
+    extensions: [".go"]
+    config_files: ["go.mod"]
+  php:
+    display_name: PHP
+    extensions: [".php"]
+    config_files: ["composer.json"]
+  ruby:
+    display_name: Ruby
+    extensions: [".rb"]
+    config_files: ["Gemfile"]
+  rust:
+    display_name: Rust
+    extensions: [".rs"]
+    config_files: ["Cargo.toml"]
+
+# Langages reconnus mais NON pris en charge : ils seront signalés, jamais analysés.
+known_unsupported:
+  ".kt": Kotlin
+  ".swift": Swift
+  ".scala": Scala
+  ".dart": Dart
+  ".lua": Lua
+  ".sh": Shell
+  ".r": R
+
+# Dossiers exclus de la détection (dépendances, caches, builds).
+ignored_directories:
+  - .git
+  - node_modules
+  - venv
+  - .venv
+  - __pycache__
+  - .mypy_cache
+  - .pytest_cache
+  - .ruff_cache
+  - .idea
+  - .vscode
+  - dist
+  - build
+  - target
+  - vendor

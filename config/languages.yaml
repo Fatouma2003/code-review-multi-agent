@@ -1,0 +1,13 @@
+# Langages ciblés. "phase" = phase du cahier des charges où le support est développé.
+languages:
+  python:     { extensions: [".py"],                        phase: 2, enabled: true }
+  javascript: { extensions: [".js", ".jsx", ".mjs"],        phase: 2, enabled: true }
+  typescript: { extensions: [".ts", ".tsx"],                phase: 2, enabled: true }
+  java:       { extensions: [".java"],                      phase: 2, enabled: true }
+  c:          { extensions: [".c", ".h"],                   phase: later, enabled: false }
+  cpp:        { extensions: [".cpp", ".cc", ".hpp"],        phase: later, enabled: false }
+  csharp:     { extensions: [".cs"],                        phase: later, enabled: false }
+  go:         { extensions: [".go"],                        phase: later, enabled: false }
+  php:        { extensions: [".php"],                       phase: later, enabled: false }
+  ruby:       { extensions: [".rb"],                        phase: later, enabled: false }
+  rust:       { extensions: [".rs"],                        phase: later, enabled: false }

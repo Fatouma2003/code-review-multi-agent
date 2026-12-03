@@ -1,0 +1,39 @@
+# Environnement virtuel
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# VS Code (garder uniquement les réglages partagés)
+.vscode/*
+!.vscode/settings.json
+
+# Données volumineuses
+data/
+datasets_cache/
+workspaces/
+*.parquet
+*.arrow
+
+# Rapports générés
+reports/*
+!reports/.gitkeep
+
+# Système
+Thumbs.db
+Desktop.ini
+.DS_Store

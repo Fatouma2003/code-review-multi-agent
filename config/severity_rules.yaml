@@ -1,0 +1,12 @@
+severity_levels: [LOW, MEDIUM, HIGH, CRITICAL]
+
+decision_rules:
+  high_risk_if:
+    - new_critical_security_alert
+    - new_high_security_alert
+    - new_circular_dependency_with_high_impact
+  review_required_if:
+    - new_medium_alert
+    - complexity_increase_above_threshold
+    - architecture_layer_violation
+  approve_otherwise: true

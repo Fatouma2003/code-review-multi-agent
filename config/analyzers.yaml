@@ -1,0 +1,20 @@
+# Analyseurs par langage et par agent. Activés dynamiquement selon le langage détecté.
+quality:
+  python:     [radon, ruff]
+  javascript: [eslint]
+  typescript: [eslint]
+  java:       [pmd, checkstyle]
+security:
+  all:        [semgrep]
+  python:     [bandit]
+  java:       [spotbugs]
+  javascript: [eslint-security]
+  typescript: [eslint-security]
+dependency:
+  all:        [tree-sitter, networkx]
+
+thresholds:
+  cyclomatic_complexity_warning: 10
+  cyclomatic_complexity_high: 20
+  function_length_lines: 60
+  class_length_lines: 400

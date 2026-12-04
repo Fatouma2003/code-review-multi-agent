@@ -6,6 +6,7 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from src.language_engine.adapters.python_adapter import PythonAdapter
 from src.language_engine.base_adapter import LanguageAdapter
 
 logger = logging.getLogger(__name__)
@@ -63,3 +64,10 @@ class AdapterRegistry:
                 "Adaptateurs indisponibles (dépendances absentes) : %s", selection.unavailable
             )
         return selection
+
+
+def build_default_registry() -> AdapterRegistry:
+    """Registre contenant tous les adaptateurs disponibles dans le projet."""
+    registry = AdapterRegistry()
+    registry.register(PythonAdapter())
+    return registry

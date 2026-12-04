@@ -50,3 +50,7 @@ def test_missing_grammar_module_is_reported():
     assert broken.is_available("fake") is False
     with pytest.raises(GrammarNotAvailableError):
         broken.parse("x", "fake")
+
+def test_empty_grammar_sources_means_no_grammar():
+    empty = TreeSitterParser({})
+    assert empty.is_available("python") is False

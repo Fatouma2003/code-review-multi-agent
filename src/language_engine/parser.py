@@ -23,7 +23,7 @@ class TreeSitterParser:
     """Charge les grammaires à la demande et parse du code source."""
 
     def __init__(self, grammar_sources: dict[str, tuple[str, str]] | None = None) -> None:
-        self._sources = dict(grammar_sources or GRAMMAR_SOURCES)
+        self._sources = dict(GRAMMAR_SOURCES if grammar_sources is None else grammar_sources)
         self._parsers: dict[str, Parser] = {}
 
     def is_available(self, language: str) -> bool:

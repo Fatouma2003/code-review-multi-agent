@@ -6,7 +6,9 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from src.language_engine.adapters.javascript_adapter import JavaScriptAdapter
 from src.language_engine.adapters.python_adapter import PythonAdapter
+from src.language_engine.adapters.typescript_adapter import TypeScriptAdapter
 from src.language_engine.base_adapter import LanguageAdapter
 
 logger = logging.getLogger(__name__)
@@ -70,4 +72,6 @@ def build_default_registry() -> AdapterRegistry:
     """Registre contenant tous les adaptateurs disponibles dans le projet."""
     registry = AdapterRegistry()
     registry.register(PythonAdapter())
+    registry.register(JavaScriptAdapter())
+    registry.register(TypeScriptAdapter())
     return registry

@@ -13,9 +13,12 @@ logger = logging.getLogger(__name__)
 
 # langage -> (module Python de la grammaire, fonction retournant la grammaire).
 # Valeurs codées ici (configuration de confiance), jamais fournies par un dépôt analysé.
-# Les grammaires JavaScript, TypeScript et Java seront ajoutées à leurs étapes.
+# La grammaire Java sera ajoutée à l'étape 2.7.
 GRAMMAR_SOURCES: dict[str, tuple[str, str]] = {
     "python": ("tree_sitter_python", "language"),
+    "javascript": ("tree_sitter_javascript", "language"),
+    "typescript": ("tree_sitter_typescript", "language_typescript"),
+    "tsx": ("tree_sitter_typescript", "language_tsx"),
 }
 
 

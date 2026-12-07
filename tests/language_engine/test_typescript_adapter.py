@@ -89,6 +89,6 @@ def test_availability():
 
 def test_default_registry_contains_javascript_and_typescript():
     registry = build_default_registry()
-    assert registry.registered_languages == ["javascript", "python", "typescript"]
+    assert {"javascript", "python", "typescript"} <= set(registry.registered_languages)
     selection = registry.resolve(["python", "javascript", "typescript"])
     assert sorted(selection.available) == ["javascript", "python", "typescript"]

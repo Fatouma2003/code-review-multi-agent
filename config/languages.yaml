@@ -1,75 +1,92 @@
-# Langages pris en charge par le moteur d'analyse.
-# Ajouter un langage = ajouter un bloc ici (+ un adaptateur plus tard).
+# Langages ciblés. `phase` indique la phase prévue pour leur support.
+# `display_name` est obligatoire dans LanguageInfo.
 languages:
   python:
     display_name: Python
-    extensions: [".py", ".pyi"]
-    config_files: ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]
+    extensions: [".py"]
+    config_files: ["pyproject.toml", "setup.py", "requirements.txt"]
+    phase: 2
+    enabled: true
   javascript:
     display_name: JavaScript
     extensions: [".js", ".jsx", ".mjs", ".cjs"]
     config_files: ["package.json"]
+    phase: 2
+    enabled: true
   typescript:
     display_name: TypeScript
-    extensions: [".ts", ".tsx", ".mts", ".cts"]
+    extensions: [".ts", ".tsx"]
     config_files: ["tsconfig.json"]
+    phase: 2
+    enabled: true
   java:
     display_name: Java
     extensions: [".java"]
     config_files: ["pom.xml", "build.gradle", "build.gradle.kts"]
+    phase: 2
+    enabled: true
   c:
     display_name: C
-    # Limite connue : les .h sont ambigus (C ou C++), ils sont rattachés à C par défaut.
     extensions: [".c", ".h"]
     config_files: []
+    phase: 2
+    enabled: true
   cpp:
     display_name: C++
     extensions: [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"]
-    config_files: ["CMakeLists.txt"]
+    config_files: []
+    phase: 2
+    enabled: true
   csharp:
     display_name: C#
     extensions: [".cs"]
-    config_files: ["Directory.Build.props"]
+    config_files: ["*.csproj", "*.sln"]
+    phase: 2
+    enabled: true
   go:
     display_name: Go
     extensions: [".go"]
     config_files: ["go.mod"]
+    phase: 2
+    enabled: true
   php:
     display_name: PHP
     extensions: [".php"]
     config_files: ["composer.json"]
+    phase: 2
+    enabled: true
   ruby:
     display_name: Ruby
     extensions: [".rb"]
     config_files: ["Gemfile"]
+    phase: 2
+    enabled: true
   rust:
     display_name: Rust
     extensions: [".rs"]
     config_files: ["Cargo.toml"]
+    phase: 2
+    enabled: true
 
-# Langages reconnus mais NON pris en charge : ils seront signalés, jamais analysés.
+# Langages connus mais sans adaptateur prévu à ce stade.
 known_unsupported:
   ".kt": Kotlin
+  ".kts": Kotlin
   ".swift": Swift
   ".scala": Scala
   ".dart": Dart
-  ".lua": Lua
-  ".sh": Shell
-  ".r": R
 
-# Dossiers exclus de la détection (dépendances, caches, builds).
+# Répertoires générés ou dépendances à ne pas analyser.
 ignored_directories:
   - .git
-  - node_modules
-  - venv
   - .venv
-  - __pycache__
-  - .mypy_cache
-  - .pytest_cache
-  - .ruff_cache
-  - .idea
-  - .vscode
+  - venv
+  - node_modules
+  - vendor
   - dist
   - build
+  - __pycache__
+  - .pytest_cache
+  - .mypy_cache
+  - .ruff_cache
   - target
-  - vendor

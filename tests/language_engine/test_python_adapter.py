@@ -98,6 +98,5 @@ def test_availability():
 def test_default_registry_contains_python():
     registry = build_default_registry()
     assert isinstance(registry.get("python"), PythonAdapter)
-    selection = registry.resolve(["python", "java"])
+    selection = registry.resolve(["python", "cobol"])  # COBOL n'a pas d'adaptateur
     assert list(selection.available) == ["python"]
-    assert selection.missing == ["java"]

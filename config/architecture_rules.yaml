@@ -1,0 +1,26 @@
+# Règles architecturales (optionnelles). Sans couches définies, aucune règle n'est imposée.
+# Les motifs utilisent fnmatch : `*` correspond aussi aux `/`.
+#
+# layers:
+#   - name: controllers
+#     patterns: ["*/controllers/*", "controllers/*"]
+#   - name: services
+#     patterns: ["*/services/*", "services/*"]
+#   - name: repositories
+#     patterns: ["*/repositories/*", "repositories/*"]
+#
+# forbidden:
+#   - { from: controllers, to: repositories, reason: "Passer par la couche service" }
+#
+# allowed:               # si une couche est listée, toute autre dépendance est une violation
+#   services: [repositories]
+#
+# forbidden_imports: ["requests"]   # préfixes de modules externes interdits
+layers: []
+forbidden: []
+allowed: {}
+forbidden_imports: []
+fan_out_warning: 15
+fan_in_warning: 25
+coupling_increase: 3
+impact_warning: 20

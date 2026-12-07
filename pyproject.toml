@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "code-review-multi-agent"
 version = "0.1.0"
-description = "Agent orchestrateur de revue de code et détection de régressions architecturales"
+description = "Agent orchestrateur de revue de code et dÃ©tection de rÃ©gressions architecturales"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -17,6 +17,10 @@ dependencies = [
   "tree-sitter-python>=0.25,<0.26",
   "tree-sitter-javascript>=0.25,<0.26",
   "tree-sitter-typescript>=0.23,<0.24",
+  "tree-sitter-java>=0.23,<0.24",
+  "tree-sitter-c>=0.24,<0.25", "tree-sitter-cpp>=0.23,<0.24", "tree-sitter-c-sharp>=0.24,<0.25",
+  "tree-sitter-go>=0.25,<0.26", "tree-sitter-php>=0.25,<0.26", "tree-sitter-ruby>=0.23,<0.24",
+  "tree-sitter-rust>=0.24,<0.25", "networkx>=3.3,<4", "google-genai>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -36,3 +40,4 @@ src = ["src", "config", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+

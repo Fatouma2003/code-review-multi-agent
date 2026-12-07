@@ -6,8 +6,16 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from src.language_engine.adapters.c_adapter import CAdapter
+from src.language_engine.adapters.cpp_adapter import CppAdapter
+from src.language_engine.adapters.csharp_adapter import CSharpAdapter
+from src.language_engine.adapters.go_adapter import GoAdapter
+from src.language_engine.adapters.java_adapter import JavaAdapter
 from src.language_engine.adapters.javascript_adapter import JavaScriptAdapter
+from src.language_engine.adapters.php_adapter import PHPAdapter
 from src.language_engine.adapters.python_adapter import PythonAdapter
+from src.language_engine.adapters.ruby_adapter import RubyAdapter
+from src.language_engine.adapters.rust_adapter import RustAdapter
 from src.language_engine.adapters.typescript_adapter import TypeScriptAdapter
 from src.language_engine.base_adapter import LanguageAdapter
 
@@ -74,4 +82,12 @@ def build_default_registry() -> AdapterRegistry:
     registry.register(PythonAdapter())
     registry.register(JavaScriptAdapter())
     registry.register(TypeScriptAdapter())
+    registry.register(JavaAdapter())
+    registry.register(CAdapter())
+    registry.register(CppAdapter())
+    registry.register(CSharpAdapter())
+    registry.register(GoAdapter())
+    registry.register(PHPAdapter())
+    registry.register(RubyAdapter())
+    registry.register(RustAdapter())
     return registry

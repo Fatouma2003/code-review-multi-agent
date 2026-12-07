@@ -75,3 +75,19 @@ def test_detect_directory_invalid_path(detector, tmp_path):
 def test_missing_config_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         LanguageDetector(tmp_path / "nope.yaml")
+
+def test_project_config_patterns_are_detected(detector):
+    result = detector.detect(["src/MyApp.csproj", "src/MyApp.sln"])
+    assert result.project_config_files["csharp"] == ["src/MyApp.csproj", "src/MyApp.sln"]
+
+
+def test_detect_directory_respects_max_files(detector, tmp_path):
+    (tmp_path / "a.py").write_text("a = 1", encoding="utf-8")
+    (tmp_path / "b.py").write_text("b = 2", encoding="utf-8")
+    result = detector.detect_directory(tmp_path, max_files=1)
+    assert sum(map(len, result.files_by_language.values())) == 1
+
+
+def test_detect_directory_rejects_non_positive_limit(detector, tmp_path):
+    with pytest.raises(ValueError, match="max_files"):
+        detector.detect_directory(tmp_path, max_files=0)

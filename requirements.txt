@@ -21,3 +21,5 @@ google-genai>=1.0
 # DÃ©veloppement et tests
 pytest>=8.0
 ruff>=0.4
+
+requests>=2.31

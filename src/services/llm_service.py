@@ -1,4 +1,3 @@
-
 """Abstraction du fournisseur LLM : les agents ne dépendent d'aucun fournisseur précis.
 
 Le fournisseur Gemini est implémenté via le SDK Google Gen AI.
@@ -9,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
+from math import ceil
 
 from config.settings import Settings
 
@@ -20,20 +20,78 @@ class LLMError(RuntimeError):
 
 
 class BaseLLM(ABC):
-    """Interface minimale commune à tous les fournisseurs, avec budget d'appels."""
+    """Interface commune aux fournisseurs LLM, avec budget et limites de contexte."""
 
-    def __init__(self, max_calls: int) -> None:
+    def __init__(
+        self,
+        max_calls: int,
+        max_input_tokens: int = 12000,
+        max_output_tokens: int = 6000,
+        max_context_chars: int = 12000,
+    ) -> None:
+        if max_calls <= 0:
+            raise ValueError("max_calls doit être strictement positif.")
+
+        if max_input_tokens <= 0:
+            raise ValueError("max_input_tokens doit être strictement positif.")
+
+        if max_output_tokens <= 0:
+            raise ValueError("max_output_tokens doit être strictement positif.")
+
+        if max_context_chars <= 0:
+            raise ValueError("max_context_chars doit être strictement positif.")
+
         self.max_calls = max_calls
         self.calls = 0
 
-    def complete(self, system: str, prompt: str, max_tokens: int = 1500) -> str:
+        self.max_input_tokens = max_input_tokens
+        self.max_output_tokens = max_output_tokens
+        self.max_context_chars = max_context_chars
+
+    def complete(
+        self,
+        system: str,
+        prompt: str,
+        max_tokens: int | None = None,
+    ) -> str:
+        """Exécute un appel LLM en respectant le budget de génération."""
+
         if self.calls >= self.max_calls:
-            raise LLMError("Nombre maximal d'appels LLM atteint")
+            raise LLMError("Nombre maximal d'appels LLM atteint.")
+
+        output_limit = (
+            self.max_output_tokens
+            if max_tokens is None
+            else min(max_tokens, self.max_output_tokens)
+        )
+
+        if output_limit <= 0:
+            raise LLMError("La limite de tokens de sortie est invalide.")
+
         self.calls += 1
-        return self._complete(system, prompt, max_tokens)
+
+        return self._complete(system, prompt, output_limit)
+
+    def count_tokens(self, system: str, prompt: str) -> int:
+        """Estimation locale par défaut pour les fournisseurs sans compteur dédié.
+
+        Gemini surcharge cette méthode et utilise son API officielle de comptage.
+        """
+
+        combined_text = f"{system}\n\n{prompt}"
+
+        # Estimation prudente, utilisée uniquement par les implémentations
+        # qui ne disposent pas d'un compteur de tokens.
+        return ceil(len(combined_text) / 3)
 
     @abstractmethod
-    def _complete(self, system: str, prompt: str, max_tokens: int) -> str:
+    def _complete(
+        self,
+        system: str,
+        prompt: str,
+        max_tokens: int,
+    ) -> str:
+        """Exécute un appel auprès du fournisseur LLM."""
         ...
 
 
@@ -46,22 +104,42 @@ class GeminiLLM(BaseLLM):
         model: str,
         max_calls: int,
         timeout: float,
+        max_input_tokens: int = 12000,
+        max_output_tokens: int = 6000,
+        max_context_chars: int = 12000,
     ) -> None:
-        super().__init__(max_calls)
+        super().__init__(
+            max_calls=max_calls,
+            max_input_tokens=max_input_tokens,
+            max_output_tokens=max_output_tokens,
+            max_context_chars=max_context_chars,
+        )
 
         try:
             from google import genai
             from google.genai import types
         except ImportError as exc:
-            raise LLMError(
-                "Le paquet `google-genai` n'est pas installé"
-            ) from exc
+            raise LLMError("Le paquet `google-genai` n'est pas installé.") from exc
 
         try:
             self._client = genai.Client(
                 api_key=api_key,
                 http_options=types.HttpOptions(
-                    timeout=int(timeout * 1000)
+                    timeout=int(timeout * 1000),
+                    retry_options=types.HttpRetryOptions(
+                        attempts=5,
+                        initial_delay=2.0,
+                        max_delay=20.0,
+                        exp_base=2.0,
+                        jitter=1.0,
+                        http_status_codes=[
+                            408,
+                            500,
+                            502,
+                            503,
+                            504,
+                        ],
+                    ),
                 ),
             )
         except Exception as exc:
@@ -70,7 +148,47 @@ class GeminiLLM(BaseLLM):
         self._types = types
         self._model = model
 
-    def _complete(self, system: str, prompt: str, max_tokens: int) -> str:
+    def count_tokens(self, system: str, prompt: str) -> int:
+        """Compte les tokens du prompt complet avec l'API Gemini."""
+
+        combined_text = f"{system}\n\n{prompt}"
+
+        try:
+            response = self._client.models.count_tokens(
+                model=self._model,
+                contents=combined_text,
+            )
+
+            total_tokens = getattr(response, "total_tokens", None)
+
+            if not isinstance(total_tokens, int) or total_tokens <= 0:
+                raise LLMError("Gemini n'a pas retourné un nombre de tokens valide.")
+
+            logger.debug(
+                "Comptage Gemini : %s token(s) en entrée.",
+                total_tokens,
+            )
+
+            return total_tokens
+
+        except LLMError:
+            raise
+
+        except Exception as exc:
+            logger.exception("Comptage des tokens avec Gemini échoué.")
+
+            raise LLMError(
+                f"Impossible de compter les tokens du prompt avec Gemini : {exc}"
+            ) from exc
+
+    def _complete(
+        self,
+        system: str,
+        prompt: str,
+        max_tokens: int,
+    ) -> str:
+        """Envoie le prompt à Gemini et demande une réponse JSON."""
+
         try:
             response = self._client.models.generate_content(
                 model=self._model,
@@ -78,16 +196,76 @@ class GeminiLLM(BaseLLM):
                 config=self._types.GenerateContentConfig(
                     system_instruction=system,
                     max_output_tokens=max_tokens,
+                    response_mime_type="application/json",
                 ),
             )
-        except Exception as exc:
-            raise LLMError(f"Appel Gemini échoué : {exc}") from exc
 
-        return response.text or ""
+        except Exception as exc:
+            logger.exception("Appel à l'API Gemini échoué.")
+
+            raise LLMError(f"Erreur lors de l'appel à Gemini : {exc}") from exc
+
+        # Diagnostic des métadonnées retournées par Gemini.
+        candidates = getattr(response, "candidates", None) or []
+        candidate = candidates[0] if candidates else None
+
+        finish_reason = getattr(candidate, "finish_reason", None) if candidate is not None else None
+
+        finish_reason_name = getattr(
+            finish_reason,
+            "name",
+            str(finish_reason or "UNKNOWN"),
+        )
+
+        usage = getattr(response, "usage_metadata", None)
+
+        prompt_tokens = getattr(usage, "prompt_token_count", None)
+        output_tokens = getattr(usage, "candidates_token_count", None)
+        total_tokens = getattr(usage, "total_token_count", None)
+
+        if "MAX_TOKENS" in finish_reason_name.upper():
+            logger.error(
+                "Réponse Gemini tronquée : finish_reason=%s, "
+                "prompt_tokens=%s, output_tokens=%s, total_tokens=%s",
+                finish_reason_name,
+                prompt_tokens,
+                output_tokens,
+                total_tokens,
+            )
+
+            raise LLMError(
+                "La réponse Gemini a été tronquée : la limite de tokens "
+                "de sortie a été atteinte. Augmentez llm_max_output_tokens "
+                "ou réduisez la taille de la réponse demandée."
+            )
+
+        logger.info(
+            "Réponse Gemini : finish_reason=%s, prompt_tokens=%s, "
+            "output_tokens=%s, total_tokens=%s",
+            finish_reason_name,
+            prompt_tokens,
+            output_tokens,
+            total_tokens,
+        )
+
+        raw_text = response.text or ""
+
+        if not raw_text.strip():
+            logger.error(
+                "Gemini a répondu sans contenu textuel. Réponse : %s",
+                response.model_dump_json(indent=2),
+            )
+
+            raise LLMError(
+                "Gemini a retourné une réponse vide. Consultez les logs pour connaître le motif."
+            )
+
+        return raw_text
 
 
 def get_llm(settings: Settings | None = None) -> BaseLLM | None:
     """Retourne le LLM configuré, ou None si aucun n'est utilisable."""
+
     settings = settings or Settings()
     provider = settings.llm_provider.lower()
 
@@ -99,9 +277,7 @@ def get_llm(settings: Settings | None = None) -> BaseLLM | None:
         return None
 
     if not settings.google_api_key or not settings.llm_model:
-        logger.info(
-            "GOOGLE_API_KEY ou LLM_MODEL absent : explications désactivées"
-        )
+        logger.info("GOOGLE_API_KEY ou LLM_MODEL absent : explications désactivées")
         return None
 
     return GeminiLLM(
@@ -109,4 +285,7 @@ def get_llm(settings: Settings | None = None) -> BaseLLM | None:
         model=settings.llm_model,
         max_calls=settings.llm_max_calls_per_analysis,
         timeout=float(settings.tool_timeout_seconds),
+        max_input_tokens=settings.llm_max_input_tokens,
+        max_output_tokens=settings.llm_max_output_tokens,
+        max_context_chars=settings.llm_max_context_chars,
     )

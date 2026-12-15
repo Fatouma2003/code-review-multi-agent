@@ -227,25 +227,67 @@ class TechnicalDebtAgent:
         self.analyzer = analyzer or QualityAnalyzer(thresholds=thresholds)
         self.max_context_chars = configured_chars
 
-    def run(
+    def prepare(
         self,
         base_files: Mapping[str, str],
         head_files: Mapping[str, str],
         changed_files: set[str] | None = None,
     ) -> QualityAnalysisResult:
-        """Analyse les différences BASE/HEAD puis exige leur interprétation."""
-
-        result = compare_quality(
+        """Ex?cute uniquement la comparaison d?terministe BASE/HEAD."""
+        return compare_quality(
             base_files,
             head_files,
             self.analyzer,
             changed_files,
         )
 
-        # L'interprétation Gemini est obligatoire, même sans constat.
-        self._explain(result)
+    def plan_interpretation(
+        self,
+        result: QualityAnalysisResult,
+    ) -> list[list[Finding]]:
+        """Pr?pare et valide les lots sans effectuer d'appel Gemini."""
+        effective_reserve = min(
+            PROMPT_CONTEXT_RESERVE,
+            self.max_context_chars - 1000,
+        )
+        available_chars = self.max_context_chars - effective_reserve
 
+        batches = _build_batches(
+            result.findings,
+            available_chars,
+        )
+
+        return self._plan_batches(
+            result,
+            batches,
+            available_chars,
+            check_budget=False,
+        )
+
+    @staticmethod
+    def required_calls(planned_batches: list[list[Finding]]) -> int:
+        """Nombre d?appels initiaux n?cessaires, un par lot."""
+        return len(planned_batches)
+
+    def interpret(
+        self,
+        result: QualityAnalysisResult,
+        planned_batches: list[list[Finding]] | None = None,
+    ) -> QualityAnalysisResult:
+        """Exige l'interpr?tation Gemini compl?te."""
+        self._explain(result, planned_batches=planned_batches)
         return result
+
+    def run(
+        self,
+        base_files: Mapping[str, str],
+        head_files: Mapping[str, str],
+        changed_files: set[str] | None = None,
+    ) -> QualityAnalysisResult:
+        """Conserve le fonctionnement historique de l'agent."""
+        result = self.prepare(base_files, head_files, changed_files)
+        planned_batches = self.plan_interpretation(result)
+        return self.interpret(result, planned_batches=planned_batches)
 
     def _count_prompt_tokens(self, prompt: str) -> int:
         """Compte les tokens du prompt complet, avec marge de sécurité."""
@@ -281,6 +323,7 @@ class TechnicalDebtAgent:
         result: QualityAnalysisResult,
         batches: list[list[Finding]],
         available_chars: int,
+        check_budget: bool = True,
     ) -> list[list[Finding]]:
         """Prépare les lots et vérifie le budget avant toute génération Gemini."""
 
@@ -367,24 +410,30 @@ class TechnicalDebtAgent:
             )
 
         # Vérifier le budget après toutes les subdivisions.
-        remaining_calls = self.llm.max_calls - self.llm.calls
+        if check_budget:
+            remaining_calls = self.llm.max_calls - self.llm.calls
 
-        if len(planned_batches) > remaining_calls:
-            raise TechnicalDebtAgentError(
-                "Budget Gemini insuffisant après planification : "
-                f"{len(planned_batches)} génération(s) nécessaire(s), "
-                f"{remaining_calls} appel(s) disponible(s)."
+            if len(planned_batches) > remaining_calls:
+                raise TechnicalDebtAgentError(
+                    "Budget Gemini insuffisant apr?s planification : "
+                    f"{len(planned_batches)} g?n?ration(s) n?cessaire(s), "
+                    f"{remaining_calls} appel(s) disponible(s)."
+                )
+
+            logger.info(
+                "Planification termin?e : %s lot(s), "
+                "budget disponible : %s appel(s).",
+                len(planned_batches),
+                remaining_calls,
             )
-
-        logger.info(
-            "Planification terminée : %s lot(s), budget disponible : %s appel(s).",
-            len(planned_batches),
-            remaining_calls,
-        )
 
         return planned_batches
 
-    def _explain(self, result: QualityAnalysisResult) -> None:
+    def _explain(
+        self,
+        result: QualityAnalysisResult,
+        planned_batches: list[list[Finding]] | None = None,
+    ) -> None:
         """Explique tous les constats par lots et produit une synthèse globale."""
 
         known = {finding.id: finding for finding in result.findings}
@@ -392,26 +441,27 @@ class TechnicalDebtAgent:
         if len(known) != len(result.findings):
             raise TechnicalDebtAgentError("Des identifiants de constats sont dupliqués.")
 
-        # Phase 1 : préparation et validation de tous les lots.
+        # Conserver le calcul n?cessaire ? la construction des payloads.
         effective_reserve = min(
             PROMPT_CONTEXT_RESERVE,
             self.max_context_chars - 1000,
         )
-
         available_chars = self.max_context_chars - effective_reserve
 
-        batches = _build_batches(
-            result.findings,
-            available_chars,
-        )
+        # Le workflow transmet les lots pr?valid?s ; le mode standalone
+        # conserve la planification et le garde-fou budg?taire local.
+        if planned_batches is None:
+            batches = _build_batches(
+                result.findings,
+                available_chars,
+            )
+            planned_batches = self._plan_batches(
+                result,
+                batches,
+                available_chars,
+            )
 
-        planned_batches = self._plan_batches(
-            result,
-            batches,
-            available_chars,
-        )
-
-        # Phase 2 : exécution des lots déjà validés.
+        # Phase 2 : ex?cution des lots d?j? valid?s.
         pending_batches = deque(planned_batches)
 
         all_explanations: dict[str, str] = {}
@@ -421,7 +471,11 @@ class TechnicalDebtAgent:
         # Une seule reprise temporaire est autorisée pour toute l'analyse.
         transient_retry_used = False
 
-        def complete_with_retry(prompt: str) -> str:
+        def complete_with_retry(
+            prompt: str,
+            *,
+            conditional: bool = False,
+        ) -> str:
             """Appelle Gemini avec une reprise unique pour les erreurs 503/504."""
 
             nonlocal transient_retry_used
@@ -431,6 +485,7 @@ class TechnicalDebtAgent:
                     SYSTEM_PROMPT,
                     prompt,
                     max_tokens=self.llm.max_output_tokens,
+                    conditional=conditional,
                 )
 
             except LLMError as exc:
@@ -459,6 +514,7 @@ class TechnicalDebtAgent:
                     SYSTEM_PROMPT,
                     prompt,
                     max_tokens=self.llm.max_output_tokens,
+                    conditional=True,
                 )
 
         batch_index = 0
@@ -553,7 +609,10 @@ class TechnicalDebtAgent:
                         batch_index,
                     )
 
-                    raw = complete_with_retry(correction_prompt)
+                    raw = complete_with_retry(
+                        correction_prompt,
+                        conditional=True,
+                    )
 
                     explanations, overall = _parse_answer(raw)
 

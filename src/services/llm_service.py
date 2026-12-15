@@ -43,21 +43,59 @@ class BaseLLM(ABC):
 
         self.max_calls = max_calls
         self.calls = 0
+        self.reserved_calls = 0
+        self._reservation_active = False
 
         self.max_input_tokens = max_input_tokens
         self.max_output_tokens = max_output_tokens
         self.max_context_chars = max_context_chars
+
+    def reserve_initial_calls(self, count: int) -> None:
+        """R?serve le budget n?cessaire aux appels initiaux des agents."""
+
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise LLMError("Le nombre d'appels ? r?server doit ?tre positif ou nul.")
+
+        if self._reservation_active:
+            raise LLMError("Une r?servation du budget LLM est d?j? active.")
+
+        available = self.max_calls - self.calls
+
+        if count > available:
+            raise LLMError(
+                f"Budget LLM insuffisant pour r?server {count} appel(s). "
+                f"Appels disponibles : {available}."
+            )
+
+        self.reserved_calls = count
+        self._reservation_active = True
 
     def complete(
         self,
         system: str,
         prompt: str,
         max_tokens: int | None = None,
+        *,
+        conditional: bool = False,
     ) -> str:
-        """Exécute un appel LLM en respectant le budget de génération."""
+        """Ex?cute un appel LLM en respectant le budget et les r?servations."""
 
         if self.calls >= self.max_calls:
             raise LLMError("Nombre maximal d'appels LLM atteint.")
+
+        if conditional:
+            available = self.max_calls - self.calls - self.reserved_calls
+
+            if available <= 0:
+                raise LLMError(
+                    "Aucun appel LLM suppl?mentaire disponible : "
+                    "le budget restant est r?serv? aux appels initiaux."
+                )
+
+        elif self._reservation_active and self.reserved_calls <= 0:
+            raise LLMError(
+                "Aucun appel initial r?serv? disponible pour cet appel LLM."
+            )
 
         output_limit = (
             self.max_output_tokens
@@ -68,6 +106,10 @@ class BaseLLM(ABC):
         if output_limit <= 0:
             raise LLMError("La limite de tokens de sortie est invalide.")
 
+        if not conditional and self._reservation_active:
+            self.reserved_calls -= 1
+
+        # Toute tentative consomme un appel, m?me en cas d'?chec fournisseur.
         self.calls += 1
 
         return self._complete(system, prompt, output_limit)
@@ -197,6 +239,9 @@ class GeminiLLM(BaseLLM):
                     system_instruction=system,
                     max_output_tokens=max_tokens,
                     response_mime_type="application/json",
+                    thinking_config=self._types.ThinkingConfig(
+                        thinking_level=self._types.ThinkingLevel.LOW,
+                    ),
                 ),
             )
 

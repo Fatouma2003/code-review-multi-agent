@@ -636,9 +636,13 @@ class GitHubService:
         ignored_value = getattr(detection, "ignored_files", [])
         project_config_value = getattr(detection, "project_config_files", [])
 
-        unsupported = set(unsupported_value or [])
+        unsupported = self._flatten_language_mapping(
+            unsupported_value
+        )
         ignored = set(ignored_value or [])
-        project_config = set(project_config_value or [])
+        project_config = self._flatten_language_mapping(
+            project_config_value
+        )
 
         # On conserve les fichiers source reconnus et les fichiers non reconnus
         # pour rester compatible avec les runners d'agents existants. Les
@@ -658,18 +662,25 @@ class GitHubService:
         self,
         repository_path: Path,
         commit_sha: str,
+        include_paths: list[str] | None = None,
     ) -> dict[str, Any]:
         """Construit un snapshot de fichiers texte pour un commit."""
         repository_path = Path(repository_path).resolve()
         all_paths = self.get_commit_files(repository_path, commit_sha)
         detection_info = self._detect_source_paths(all_paths)
 
+        all_paths_set = set(all_paths)
+        changed_paths = set(include_paths or []) & all_paths_set
+        selected_paths = (
+            set(detection_info["selected_paths"]) | changed_paths
+        )
+
         files: dict[str, str] = {}
         oversized_files: list[dict[str, Any]] = []
         binary_files: list[str] = []
         extraction_errors: list[dict[str, str]] = []
 
-        for file_path in sorted(detection_info["selected_paths"]):
+        for file_path in sorted(selected_paths):
             try:
                 size = self.get_file_size(repository_path, commit_sha, file_path)
                 if size > self.max_file_size_bytes:
@@ -736,10 +747,15 @@ class GitHubService:
         repository_path: Path,
         base_sha: str,
         head_sha: str,
+        include_paths: list[str] | None = None,
     ) -> dict[str, Any]:
         """Construit les snapshots BASE et HEAD pour les agents."""
-        base_snapshot = self.get_commit_snapshot(repository_path, base_sha)
-        head_snapshot = self.get_commit_snapshot(repository_path, head_sha)
+        base_snapshot = self.get_commit_snapshot(
+            repository_path, base_sha, include_paths=include_paths
+        )
+        head_snapshot = self.get_commit_snapshot(
+            repository_path, head_sha, include_paths=include_paths
+        )
 
         return {
             "base_sha": base_sha,
@@ -862,15 +878,27 @@ class GitHubService:
                 head_sha=pr["head_sha"],
                 base_branch=pr["base_branch"],
             )
-            snapshots = self.build_snapshots(
-                repository_path,
-                commits["base_sha"],
-                commits["head_sha"],
-            )
             git_changed_files = self.get_git_changed_files(
                 repository_path,
                 commits["base_sha"],
                 commits["head_sha"],
+            )
+
+            changed_paths = set()
+            for change in git_changed_files:
+                filename = change.get("filename")
+                previous_filename = change.get("previous_filename")
+
+                if filename:
+                    changed_paths.add(filename)
+                if previous_filename:
+                    changed_paths.add(previous_filename)
+
+            snapshots = self.build_snapshots(
+                repository_path,
+                commits["base_sha"],
+                commits["head_sha"],
+                include_paths=sorted(changed_paths),
             )
         except Exception:
             # Le workspace est conservé pour faciliter le diagnostic.

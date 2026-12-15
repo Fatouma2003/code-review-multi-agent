@@ -23,3 +23,6 @@ pytest>=8.0
 ruff>=0.4
 
 requests>=2.31
+
+# Orchestration multi-agents
+langgraph>=1.3,<2

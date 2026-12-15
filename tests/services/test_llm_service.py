@@ -32,7 +32,11 @@ def make_gemini_instance(models):
     llm._client = SimpleNamespace(models=models)
     llm._model = "gemini-test"
 
-    llm._types = SimpleNamespace(GenerateContentConfig=lambda **kwargs: kwargs)
+    llm._types = SimpleNamespace(
+        GenerateContentConfig=lambda **kwargs: kwargs,
+        ThinkingConfig=lambda **kwargs: kwargs,
+        ThinkingLevel=SimpleNamespace(LOW="LOW"),
+    )
 
     return llm
 

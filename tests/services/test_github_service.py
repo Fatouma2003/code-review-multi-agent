@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.services.github_service import GitHubService, GitHubServiceError
+from src.language_engine.detector import LanguageDetector
 
 
 def make_service():
@@ -197,3 +198,173 @@ def test_repository_cache_refuses_wrong_remote_without_deleting_it(tmp_path):
     # Le cache suspect doit rester pr?sent pour inspection.
     assert cache.exists()
     assert (cache / "HEAD").exists()
+
+
+def test_changed_files_are_included_in_real_git_snapshots(tmp_path):
+    service = make_service()
+    service.detector = LanguageDetector()
+    service.max_file_size_bytes = 1024 * 1024
+
+    repository = tmp_path / "repository"
+    repository.mkdir()
+
+    subprocess.run(
+        ["git", "init", "-b", "main", str(repository)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    git_command(repository, "config", "user.name", "Snapshot Test")
+    git_command(
+        repository, "config", "user.email",
+        "snapshot-test@example.invalid",
+    )
+
+    initial_files = {
+        "src/app.py": "def version():\n    return 1\n",
+        "package.json": '{"name": "snapshot-test", "version": "1.0.0"}\n',
+        "README.md": "# Initial documentation\n",
+        "src/deleted.py": "def obsolete():\n    return True\n",
+        "src/old.js": "export function unchangedName() {\n    return 'same content';\n}\n",
+        "src/mobile.kt": "fun platform() = \"android\"\n",
+        "docs/unchanged.md": "# This file is unchanged\n",
+    }
+
+    for relative_path, content in initial_files.items():
+        file_path = repository / relative_path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text(content, encoding="utf-8")
+
+    git_command(repository, "add", "-A")
+    git_command(repository, "commit", "-m", "BASE snapshot")
+    base_sha = git_command(repository, "rev-parse", "HEAD").stdout.strip()
+
+    # Modifications : source, configuration, documentation et Kotlin.
+    (repository / "src/app.py").write_text(
+        "def version():\n    return 2\n",
+        encoding="utf-8",
+    )
+    (repository / "package.json").write_text(
+        '{"name": "snapshot-test", "version": "2.0.0"}\n',
+        encoding="utf-8",
+    )
+    (repository / "README.md").write_text(
+        "# Updated documentation\n",
+        encoding="utf-8",
+    )
+    (repository / "src/mobile.kt").write_text(
+        "fun platform() = \"ios\"\n",
+        encoding="utf-8",
+    )
+
+    # Ajout et suppression.
+    (repository / "src/added.py").write_text(
+        "# Completely unrelated newly introduced module\n"
+        "class NewSubsystem:\n"
+        "    def initialize_database_connection(self):\n"
+        "        return {\"status\": \"initialized\", \"version\": 987654321}\n"
+        "\n"
+        "    def calculate_complex_value(self, first, second, third):\n"
+        "        return (first ** 5) + (second * 1234567) - third\n",
+        encoding="utf-8",
+    )
+    (repository / "src/deleted.py").unlink()
+
+    # Renommage avec contenu identique pour permettre sa d?tection par Git.
+    git_command(
+        repository,
+        "mv",
+        "src/old.js",
+        "src/new.js",
+    )
+
+    git_command(repository, "add", "-A")
+    git_command(repository, "commit", "-m", "HEAD snapshot")
+    head_sha = git_command(repository, "rev-parse", "HEAD").stdout.strip()
+
+    changes = service.get_git_changed_files(
+        repository,
+        base_sha,
+        head_sha,
+    )
+
+    changes_by_status = {
+        (change["status"], change["filename"], change["previous_filename"])
+        for change in changes
+    }
+
+    assert ("modified", "src/app.py", None) in changes_by_status
+    assert ("modified", "package.json", None) in changes_by_status
+    assert ("modified", "README.md", None) in changes_by_status
+    assert ("modified", "src/mobile.kt", None) in changes_by_status
+    assert ("added", "src/added.py", None) in changes_by_status
+    assert ("removed", "src/deleted.py", None) in changes_by_status
+    assert (
+        "renamed",
+        "src/new.js",
+        "src/old.js",
+    ) in changes_by_status
+
+    changed_paths = set()
+    for change in changes:
+        if change.get("filename"):
+            changed_paths.add(change["filename"])
+        if change.get("previous_filename"):
+            changed_paths.add(change["previous_filename"])
+
+    snapshots = service.build_snapshots(
+        repository,
+        base_sha,
+        head_sha,
+        include_paths=sorted(changed_paths),
+    )
+
+    base_files = snapshots["base_files"]
+    head_files = snapshots["head_files"]
+    head_snapshot = snapshots["head_snapshot"]
+
+    # Fichier source modifi? : pr?sent dans les deux versions.
+    assert "src/app.py" in base_files
+    assert "src/app.py" in head_files
+    assert "return 1" in base_files["src/app.py"]
+    assert "return 2" in head_files["src/app.py"]
+
+    # Configuration modifi?e : pr?sente dans les deux snapshots.
+    assert "package.json" in base_files
+    assert "package.json" in head_files
+    assert "1.0.0" in base_files["package.json"]
+    assert "2.0.0" in head_files["package.json"]
+    assert "package.json" in head_snapshot["project_config_files"]
+
+    # Documentation modifi?e : r?cup?r?e malgr? son classement ignored.
+    assert "README.md" in base_files
+    assert "README.md" in head_files
+    assert "Initial documentation" in base_files["README.md"]
+    assert "Updated documentation" in head_files["README.md"]
+
+    # Ajout : uniquement dans HEAD.
+    assert "src/added.py" not in base_files
+    assert "src/added.py" in head_files
+
+    # Suppression : uniquement dans BASE.
+    assert "src/deleted.py" in base_files
+    assert "src/deleted.py" not in head_files
+
+    # Renommage : ancien chemin dans BASE, nouveau dans HEAD.
+    assert "src/old.js" in base_files
+    assert "src/old.js" not in head_files
+    assert "src/new.js" not in base_files
+    assert "src/new.js" in head_files
+
+    # Langage connu mais non pris en charge : contenu conserv?.
+    assert "src/mobile.kt" in base_files
+    assert "src/mobile.kt" in head_files
+    assert "src/mobile.kt" in head_snapshot["unsupported_files"]
+
+    # Fichier non source inchang? : absent des deux contextes.
+    assert "docs/unchanged.md" not in base_files
+    assert "docs/unchanged.md" not in head_files
+
+    # Les fichiers source restent class?s par langage.
+    assert "src/app.py" in head_snapshot["files_by_language"]["python"]
+    assert "src/added.py" in head_snapshot["files_by_language"]["python"]

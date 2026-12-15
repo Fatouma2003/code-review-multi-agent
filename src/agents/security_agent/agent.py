@@ -228,6 +228,7 @@ class SecurityAgent:
                         + "\n\nRéponse précédente :\n"
                         + json.dumps(data, ensure_ascii=False),
                         max_tokens=GEMINI_MAX_OUTPUT_TOKENS,
+                        conditional=True,
                     )
                 except LLMError as exc:
                     raise SecurityAgentError(f"Échec de la correction Gemini : {exc}") from exc
@@ -260,19 +261,36 @@ class SecurityAgent:
         if previous_summaries:
             result.summary = f"{result.summary}\n\nAnalyse Gemini : {previous_summaries[-1]}"
 
-    def run(
+    def prepare(
         self,
         base_files: Mapping[str, str],
         head_files: Mapping[str, str],
         changed_files: set[str] | None = None,
     ) -> SecurityAnalysisResult:
-        """Compare BASE et HEAD, puis interprète les constats avec Gemini."""
-        result = compare_security(
+        """Ex?cute uniquement l'analyse d?terministe de s?curit?."""
+        return compare_security(
             base_files=base_files,
             head_files=head_files,
             analyzer=self.analyzer,
             changed_files=changed_files,
         )
 
+    def required_calls(self, result: SecurityAnalysisResult) -> int:
+        """Nombre d?appels initiaux n?cessaires, un par lot."""
+        batches = self._build_batches(result.findings)
+        return len(batches)
+
+    def interpret(self, result: SecurityAnalysisResult) -> SecurityAnalysisResult:
+        """Exige l'interpr?tation Gemini compl?te."""
         self._interpret(result)
         return result
+
+    def run(
+        self,
+        base_files: Mapping[str, str],
+        head_files: Mapping[str, str],
+        changed_files: set[str] | None = None,
+    ) -> SecurityAnalysisResult:
+        """Conserve le fonctionnement historique de l'agent."""
+        result = self.prepare(base_files, head_files, changed_files)
+        return self.interpret(result)

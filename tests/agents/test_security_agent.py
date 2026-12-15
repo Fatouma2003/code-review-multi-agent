@@ -14,7 +14,14 @@ class FakeLLM:
         self.max_calls = max_calls
         self.calls = 0
 
-    def complete(self, system, prompt, max_tokens=1500):
+    def complete(
+        self,
+        system,
+        prompt,
+        max_tokens=1500,
+        *,
+        conditional=False,
+    ):
         if self.calls >= self.max_calls:
             raise RuntimeError("Budget épuisé")
         self.calls += 1

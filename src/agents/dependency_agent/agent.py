@@ -106,13 +106,14 @@ class DependencyAgent:
         self.rules = rules or DependencyRules()
         self.max_context_chars = max_context_chars
 
-    def run(
+    def prepare(
         self,
         base_files: Mapping[str, str],
         head_files: Mapping[str, str],
         changed_files: set[str] | None = None,
     ) -> DependencyAnalysisResult:
-        result = analyze_dependencies(
+        """Ex?cute uniquement l'analyse d?terministe."""
+        return analyze_dependencies(
             base_files,
             head_files,
             self.registry,
@@ -120,10 +121,23 @@ class DependencyAgent:
             changed_files,
         )
 
-        # Gemini est appelé systématiquement, même si aucun constat n'existe.
+    def interpret(
+        self,
+        result: DependencyAnalysisResult,
+    ) -> DependencyAnalysisResult:
+        """Exige l'interpr?tation Gemini, m?me sans constat."""
         self._explain(result)
-
         return result
+
+    def run(
+        self,
+        base_files: Mapping[str, str],
+        head_files: Mapping[str, str],
+        changed_files: set[str] | None = None,
+    ) -> DependencyAnalysisResult:
+        """Conserve le fonctionnement historique de l'agent."""
+        result = self.prepare(base_files, head_files, changed_files)
+        return self.interpret(result)
 
     def _explain(self, result: DependencyAnalysisResult) -> None:
         """Enrichit les constats et exige une réponse valide de Gemini."""

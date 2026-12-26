@@ -3,14 +3,24 @@
 
 from __future__ import annotations
 
+import re
+from collections import defaultdict
 from collections.abc import Collection, Mapping
 from pathlib import PurePosixPath
 
 from src.analyzers.quality.duplication import find_duplicate_blocks
 from src.analyzers.quality.metrics import extract_declarations
 from src.analyzers.quality.models import QualityThresholds
+from src.core.matching import make_fingerprint
 from src.core.schemas import Confidence, Finding, RegressionStatus, Severity, make_finding_id
 from src.language_engine.parser import TreeSitterParser
+
+_ANONYMOUS = re.compile(r"<anonymous@\d+>")
+
+
+def _stable_name(name: str) -> str:
+    """Nom sans numéro de ligne, pour que l'empreinte survive à un décalage de lignes."""
+    return _ANONYMOUS.sub("<anonymous>", name)
 
 
 class QualityAnalyzer:
@@ -37,6 +47,16 @@ class QualityAnalyzer:
         findings: list[Finding] = []
         parse_errors: list[str] = []
         supported_sources: dict[str, str] = {}
+        # Rang d'une déclaration parmi celles de même nom dans un fichier (ex. plusieurs « _ »).
+        ordinals: dict[tuple[str, str, str], int] = defaultdict(int)
+
+        def stable_keys(category: str, path: str, name: str) -> dict:
+            stable = _stable_name(name)
+            ordinals[(category, path, stable)] += 1
+            return {
+                "fingerprint": make_fingerprint(f"TD|{category}|{path}|{stable}"),
+                "id_key": (stable, str(ordinals[(category, path, stable)])),
+            }
 
         # None conserve l'analyse complète historique.
         # Un ensemble vide signifie qu'aucun fichier ne doit être analysé.
@@ -112,6 +132,7 @@ class QualityAnalyzer:
                                 " simplifier les conditions."
                             ),
                             f"complexity={complexity}",
+                            **stable_keys("complexity", path, name),
                         )
                     )
 
@@ -138,6 +159,7 @@ class QualityAnalyzer:
                                 " responsabilité unique."
                             ),
                             f"lines={length}",
+                            **stable_keys("long_function", path, name),
                         )
                     )
 
@@ -158,6 +180,7 @@ class QualityAnalyzer:
                             Severity.MEDIUM,
                             "Répartir les responsabilités entre plusieurs types cohérents.",
                             f"lines={length}",
+                            **stable_keys("large_class", path, name),
                         )
                     )
 
@@ -186,6 +209,11 @@ class QualityAnalyzer:
                     "Extraire le comportement commun dans une fonction ou un module partagé.",
                     f"duplicate_with={','.join(others)}",
                     tool="duplicate-block-detector",
+                    fingerprint=make_fingerprint(
+                        f"TD|code_duplication|{path}|{','.join(sorted(others))}",
+                        str(item["block_hash"]),
+                    ),
+                    id_key=(str(item["block_hash"]),),
                 )
             )
 
@@ -205,9 +233,12 @@ class QualityAnalyzer:
         recommendation,
         head_state,
         tool="tree-sitter-quality",
+        fingerprint=None,
+        id_key=None,
     ):
         return Finding(
-            id=make_finding_id("TD", category, path, title),
+            id=make_finding_id("TD", category, path, *(id_key or (title,))),
+            fingerprint=fingerprint,
             agent="technical_debt_agent",
             language=language,
             file=path,

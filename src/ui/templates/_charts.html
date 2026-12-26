@@ -1,0 +1,56 @@
+{% macro status_badge(status) -%}
+  {%- set labels = {"ok": "disponible", "partial": "partiel", "unavailable": "indisponible", "empty": "vide", "error": "erreur"} -%}
+  <span class="badge chart-status-{{ status }}">{{ labels.get(status, status) }}</span>
+{%- endmacro %}
+
+{% macro render_chart(chart) %}
+<article class="chart">
+  <header class="chart-head">
+    <h3>{{ chart.title }}</h3>
+    {{ status_badge(chart.status) }}
+  </header>
+  <p class="chart-definition"><strong>Définition :</strong> {{ chart.definition }}</p>
+  <dl class="chart-meta">
+    <dt>Données utilisées</dt><dd>{{ chart.data_used }}</dd>
+    <dt>Nombre d'enregistrements</dt><dd>{{ chart.records if chart.records is not none else "—" }}</dd>
+    <dt>Exclusions</dt><dd>{{ chart.exclusions }}</dd>
+  </dl>
+  {% if chart.status in ("empty", "unavailable") or (chart.rows|length == 0) %}
+    <p class="notice">{{ chart.reason or "Aucune donnée persistée : ce graphique n'affiche pas de zéro." }}</p>
+  {% else %}
+    <div class="table-wrap">
+      <table class="jobs">
+        <thead>
+          <tr>
+            {% for column in chart.columns %}<th>{{ column.label }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in chart.rows %}
+          <tr>
+            {% for column in chart.columns %}<td>{{ row.get(column.key, "—") }}</td>{% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+  {% if chart.reason and chart.status not in ("empty", "unavailable") and chart.rows|length > 0 %}
+    <p class="muted"><strong>Remarque :</strong> {{ chart.reason }}</p>
+  {% endif %}
+  <p class="interpretation"><strong>Interprétation courte :</strong> {{ chart.interpretation }}</p>
+</article>
+{% endmacro %}
+
+{% macro render_plain_items(items) %}
+{% if items %}
+<section class="card plain-language">
+  <h2>Lecture guidée</h2>
+  <dl class="meta">
+    {% for item in items %}
+    <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
+    {% endfor %}
+  </dl>
+</section>
+{% endif %}
+{% endmacro %}

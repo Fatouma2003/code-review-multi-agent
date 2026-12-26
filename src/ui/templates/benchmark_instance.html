@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Détail {{ detail.sample_kind }} {{ detail.sample_id }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{{ detail.sample_kind|capitalize }} {{ detail.sample_id }}</h1>
+  <p class="muted">
+    {{ detail.title }} — rapport {{ detail.report_id }} — position {{ detail.index + 1 }} / {{ detail.total }}.
+    Données individuelles persistées, affichées sans recalcul.
+  </p>
+  <p>
+    <a href="{{ url_for('benchmark_report', task=detail.task, report_id=detail.report_id) }}">Retour au rapport</a>
+    {% if detail.has_prev %} · <a href="{{ url_for('benchmark_instance', task=detail.task, report_id=detail.report_id, index=detail.index - 1) }}">Précédent</a>{% endif %}
+    {% if detail.has_next %} · <a href="{{ url_for('benchmark_instance', task=detail.task, report_id=detail.report_id, index=detail.index + 1) }}">Suivant</a>{% endif %}
+  </p>
+</section>
+
+{% if detail.detail.fields %}
+<section class="card">
+  <h2>Champs persistés</h2>
+  <dl class="meta">
+    {% for field in detail.detail.fields %}
+    <dt>{{ field.key }}</dt><dd class="break">{{ field.value }}</dd>
+    {% endfor %}
+  </dl>
+</section>
+{% endif %}
+
+{% for table in detail.detail.tables %}
+<section class="card">
+  <h2>{{ table.key }} ({{ table.rows|length }})</h2>
+  <div class="table-wrap">
+    <table class="jobs">
+      <thead>
+        <tr>
+          {% for column in table.columns %}<th>{{ column }}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in table.rows %}
+        <tr>
+          {% for column in table.columns %}<td class="break">{{ row[column] }}</td>{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

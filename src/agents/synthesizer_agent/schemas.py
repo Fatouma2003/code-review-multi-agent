@@ -1,14 +1,15 @@
-﻿from enum import Enum
-from pydantic import BaseModel, Field, ConfigDict
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
-class Decision(str, Enum):
+class Decision(StrEnum):
     ACCEPTABLE = "acceptable"
     CHANGES_REQUIRED = "changes_required"
     HUMAN_REVIEW_REQUIRED = "human_review_required"
 
 
-class RiskLevel(str, Enum):
+class RiskLevel(StrEnum):
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
@@ -27,6 +28,9 @@ class CorrelatedFinding(BaseModel):
     evidence: list[str] = Field(default_factory=list)
     impact: str
     recommendation: str
+    # Identifiants des constats sources (ex. « TD-1a2b3c4d5e ») : permettent au code de vérifier
+    # la couverture et de recaler gravité/statut sur les rapports des agents.
+    finding_ids: list[str] = Field(default_factory=list)
 
 
 class AgentCoverage(BaseModel):

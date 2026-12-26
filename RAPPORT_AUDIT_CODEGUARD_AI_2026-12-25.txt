@@ -1,0 +1,815 @@
+RAPPORT D'AUDIT — CODEGUARD AI (PHASE LECTURE SEULE)
+================================================================================
+
+Date : 25 décembre 2026
+Projet audité : D:\M1_AI\M2_Master\AI_Agentic\code-review-multi-agent-improved\code-review-multi-agent-improved
+Sources examinées : 18 captures d'écran de interface.zip, code source backend/frontend,
+rapports persistés dans reports/, résultats d'évaluation dans reports/eval/,
+rapports officiels du harness SWE-bench.
+
+Limites de l'audit :
+- Aucun fichier du projet n'a été modifié pendant la phase d'audit.
+- Aucun serveur, test, migration, installation ou conteneur n'a été exécuté afin de rester
+  strictement en lecture seule.
+- Le fichier .env n'a jamais été lu ni affiché.
+- Le dossier n'est pas un dépôt Git.
+
+Verdict global :
+Le cœur fonctionnel existe réellement (analyse de PR, agents, rapports, PDF, persistance,
+évaluations CodeReviewer et SWE-bench), avec de bons garde-fous sur l'isolation
+génération/évaluation SWE-bench. En revanche, l'application n'est pas conforme au niveau
+cible demandé : authentification et isolation absentes, sémantique des statuts incomplète,
+cinquième rapport absent, statistiques de couverture non exposées, page React d'évaluation
+qui masque les graphiques et diagnostics pourtant calculés, et incohérences de libellés
+SWE-bench/harness.
+
+================================================================================
+1. ÉTAT RÉEL DE L'APPLICATION
+================================================================================
+
+Constats confirmés :
+- Dépôt Git absent : .git n'existe pas. Impossible de vérifier une branche, un historique
+  ou un état de modifications Git.
+- Deux analyses de PR sont persistées :
+  * algodelinux/Cubic#1 : status done, 16 fichiers modifiés, 16 fichiers analysés côté
+    sécurité, 13 côté dette technique, 3 appels LLM, résultats complets
+    sécurité/dette/dépendances/synthèse.
+  * cmolloja01/python_scripts#1 : status done avec agents dégradés (technical_debt,
+    security), no_llm=true, 1 constat de sécurité préexistant.
+- Dix vues d'évaluation sont disponibles : 7 CodeReviewer (ref_200, ref, msg_200, msg,
+  cls, cls_200, ref_llm) et 3 SWE-bench (static, diagnosis, resolution), plus des rapports
+  officiels du harness dans reports/eval/swebench_resolution_harness/harness/.
+- Les jobs persistés utilisent des schémas différents : les analyses anciennes ne
+  contiennent pas les champs récents run_datasets, dataset_status, dataset_tasks,
+  pipeline_stage, notification_status. Toute évolution doit rester tolérante à ces
+  anciens formats.
+- L'interface React et l'ancienne interface Flask coexistent : les pages React sont
+  servies par Vite/SPA, tandis que src/ui/app.py:186 expose encore les routes Flask
+  historiques (/reviews, /benchmarks, etc.).
+
+Problème P1 — Absence de dépôt Git
+- Fichier concerné : racine du projet (.git absent), .gitignore.
+- Comportement actuel : le projet n'est pas versionné ; git status échoue avec
+  « fatal: not a git repository ».
+- Problème constaté : impossible de produire un diff fiable, de revenir à un état
+  antérieur ou de tracer les modifications à venir. CONFIRMÉ.
+- Modification proposée : après autorisation explicite uniquement, initialiser un dépôt
+  Git local avec un commit de référence ; sinon établir une sauvegarde ciblée avant toute
+  modification. Ne pas modifier .gitignore sans vérifier qu'il continue d'exclure .env,
+  les environnements virtuels, les rapports d'évaluation et les éventuels fichiers de
+  base de données/secrets.
+- Tests nécessaires : git status, git diff --check, vérification que .env et les dossiers
+  sensibles restent ignorés.
+
+================================================================================
+2. ARCHITECTURE FRONTEND/BACKEND
+================================================================================
+
+Architecture réelle :
+- Frontend React : React 18, Vite 6, React Router 6, Tailwind, Axios, i18next.
+  Routes principales : /, /new-review, /issues, /reports, /history, /settings, /evaluation.
+- Backend Flask : factory create_app, API JSON sous /api, stockage fichier dans
+  reports/{slug}/job.json et reports/{slug}/{rapport}_{slug}.json, sans base de données
+  relationnelle.
+- Traitement asynchrone : registre de jobs en mémoire avec threads daemon ; persistance
+  atomique de job.json ; conflit 409 pour une même PR ; états queued, running, done, error.
+- Rapports : quatre sections seulement (security, debt, dependency, synthesis) définies
+  par src/ui/presentation.py:19. Les PDF et JSON sont générés à partir de ces mêmes sections.
+- Évaluations : lecture en lecture seule des JSON persistés via src/ui/benchmarks.py,
+  avec API /api/benchmarks, /api/benchmarks/<task>, /api/benchmarks/<task>/<report_id>,
+  /api/benchmarks/<task>/<report_id>/instance/<index> dans src/ui/api.py:517-583.
+- Points positifs confirmés : séparation stricte génération/évaluation SWE-bench dans
+  src/datasets/swe_bench/spaces.py, contrôle de confinement des chemins dans
+  src/ui/jobs.py, validation des URLs/emails/budgets, réponses JSON d'erreur structurées,
+  Cache-Control: no-store, CORS limité aux origines configurées.
+
+Problème P2 — La page React d'évaluation ignore les graphiques et diagnostics produits par le backend
+- Fichiers concernés : frontend/src/pages/EvaluationPage.jsx, src/ui/benchmarks.py:827,
+  src/ui/templates/_charts.html.
+- Comportement actuel : le backend retourne un tableau charts riche pour chaque rapport
+  (matrice de confusion CLS, intervalles de confiance, baselines, diagnostics de matching
+  MSG, distributions de statuts REF, validations et harness SWE-bench). La page React
+  BenchmarkDetail n'affiche que plainItems, summaryValues, metaSummary, limitations,
+  definitions, notes et les échantillons. Aucun rendu de view.charts n'existe dans
+  EvaluationPage.jsx ; seul l'ancien template Flask benchmark_task.html rend ces graphiques.
+- Problème constaté : l'utilisateur React ne voit ni matrice de confusion, ni
+  précision/rappel/F1/MCC détaillés, ni intervalles de confiance, ni exemples TP/FP/TN/FN,
+  ni diagnostics de rejet MSG, ni tableau des statuts REF, ni circuit SWE-bench complet.
+  CONFIRMÉ par le code et les captures 17–18.
+- Modification proposée : ajouter un composant React de rendu des charts (tableau +
+  graphique simple, accessible, lisible en FR/EN/AR), sans modifier les données persistées ;
+  conserver le fallback ancien template le temps de la transition.
+- Tests nécessaires : test de rendu React vérifiant l'affichage d'une matrice de confusion,
+  d'un tableau de métriques avec IC et d'un tableau de diagnostics MSG ; test d'absence de
+  graphique lorsque status=empty/unavailable ; test i18n FR/EN/AR ; test de non-régression API.
+
+Problème P3 — Contenus d'évaluation majoritairement figés en français
+- Fichiers concernés : src/ui/benchmarks.py, src/ui/api.py:535-565,
+  frontend/src/i18n/locales/fr.json, ar.json, en.json.
+- Comportement actuel : build_task_view ne reçoit pas la langue ; les titres, définitions,
+  libellés de graphiques et résumés produits par benchmarks.py sont codés en français.
+  La locale evaluation ne couvre que l'interface générique des cartes. Les captures montrent
+  des libellés français y compris dans le parcours évaluation.
+- Problème constaté : en anglais ou en arabe, une partie substantielle de l'évaluation reste
+  en français, avec risque de mélange RTL/LTR et de contenu non traduit. CONFIRMÉ par le code.
+- Modification proposée : soit traduire les libellés via un dictionnaire localisé côté
+  backend et transmettre lang, soit déplacer les libellés d'affichage dans les locales
+  frontend tout en conservant les données brutes. Ne pas modifier les définitions
+  scientifiques ; seulement leur présentation.
+- Tests nécessaires : tests de parité des clés FR/EN/AR, tests API avec lang=en et lang=ar,
+  test de rendu arabe avec dir="rtl" et isolation .tech pour les identifiants.
+
+Problème P4 — Double interface Flask historique et React
+- Fichiers concernés : src/ui/app.py:186-332, frontend/src/pages/SettingsPage.jsx (lien
+  « ancienne interface »).
+- Comportement actuel : les routes Flask historiques restent actives ; certaines rendent
+  des fonctionnalités absentes de React (graphiques d'évaluation), et les deux interfaces
+  partagent les mêmes stockages sans authentification.
+- Problème constaté : dette de maintenance, comportements divergents entre les deux UI,
+  surface d'accès doublée pour les données privées. CONFIRMÉ.
+- Modification proposée : conserver temporairement les routes historiques comme fallback
+  documenté, puis les rediriger ou les protéger lorsque la parité React est atteinte ; ne
+  supprimer aucune route sans test ni autorisation.
+- Tests nécessaires : tests de parité fonctionnelle des principales routes, vérification des
+  redirections, tests d'accès après ajout de l'authentification.
+
+================================================================================
+3. FONCTIONNALITÉS DÉJÀ IMPLÉMENTÉES
+================================================================================
+
+Confirmé et réellement présent :
+- Analyse d'une PR GitHub à partir d'une URL, avec workspace, budget LLM et option de
+  désactivation des appels LLM.
+- Exécution orchestrée des agents Sécurité, Qualité/dette technique, Dépendances/architecture
+  et Synthèse, avec persistance JSON et rapports PDF/JSON/ZIP.
+- Suivi de progression par étapes, gestion des jobs en cours, des erreurs, des analyses
+  interrompues et des agents dégradés.
+- Notifications email optionnelles via SMTP, désactivées par défaut ; échec d'envoi isolé
+  sans blocage de l'analyse.
+- Interface React multilingue FR/EN/AR avec support RTL, sélecteur de langue et préférences
+  locales.
+- Tableau de bord synthétique par domaine ; liste des constats avec filtres gravité/domaine ;
+  rapports par section ; historique avec recherche ; page Paramètres.
+- Page Évaluation en lecture seule présentant 10 cartes de résultats persistés ; API de
+  consultation des rapports et des instances.
+- Garde-fous SWE-bench : séparation GenerationInstance / EvaluationReference, interdiction
+  des chemins de tests dans les édits générés, génération de patch par git diff et non par LLM.
+- Tests existants côté backend et frontend (non rejoués pendant cet audit).
+
+================================================================================
+4. FONCTIONNALITÉS MANQUANTES
+================================================================================
+
+Problème P5 — Tableau de bord incomplet par rapport au besoin cible
+- Fichiers concernés : frontend/src/pages/DashboardPage.jsx:28,
+  src/ui/presentation.py:1308-1333.
+- Comportement actuel : le tableau de bord affiche l'état général, les compteurs
+  critical/important/remarks, le total actif, le total « tous constats », trois cartes de
+  domaine et une recommandation. Il n'affiche pas l'identifiant de revue, la répartition
+  complète NEW/MODIFIED/EXISTING/FIXED/UNKNOWN, la distribution par agent, l'évolution entre
+  analyses, ni les statistiques de couverture.
+- Problème constaté : l'utilisateur ne peut pas distinguer immédiatement l'historique total,
+  les constats actifs, les corrections et les problèmes préexistants, ni savoir quels agents
+  ont produit quoi. La capture 01 montre « Votre code sous bonne garde » à côté de 5 critiques
+  et 5 importants actifs. CONFIRMÉ.
+- Modification proposée : enrichir le DTO build_dashboard avec l'identifiant de revue, les
+  compteurs par statut réel, la distribution par agent, les dates et une série d'évolution ;
+  adapter les cartes sans inventer de métriques absentes.
+- Tests nécessaires : tests DTO avec rapport réel et rapport legacy ; tests UI vérifiant
+  l'affichage de l'ID, des statuts et de la répartition ; test d'absence de fausses valeurs
+  quand la donnée n'existe pas.
+
+Problème P6 — Quatre rapports au lieu des cinq rapports demandés
+- Fichiers concernés : frontend/src/pages/ReportsPage.jsx:32,
+  frontend/src/components/reports/ReportSection.jsx:36,
+  src/ui/presentation.py:19, src/ui/pdf.py.
+- Comportement actuel : la page affiche « Quatre rapports compréhensibles » et les sections
+  Sécurité, Qualité et dette technique, Dépendances et architecture, Synthèse finale. La
+  synthèse du SynthesizerAgent joue le rôle de synthèse finale ; il n'existe pas de cinquième
+  rapport global distinct synthétisant l'ensemble des agents et des sorties.
+- Problème constaté : le besoin cible demande cinq rapports : synthèse globale,
+  DependencyAgent, TechnicalDebtAgent, SecurityAgent et SynthesizerAgent. L'interface et les
+  PDF/JSON n'en exposent que quatre. CONFIRMÉ.
+- Modification proposée : ajouter une section/rapport global sans casser les quatre sections
+  existantes ; définir précisément son contenu (vue agrégée, couverture, limites, décision,
+  constats actifs et historique), produire PDF/JSON avec les mêmes données que l'UI, et
+  mettre à jour les libellés « Rapport X sur 5 ».
+- Tests nécessaires : tests de structure des cinq rapports, tests PDF/JSON de parité, tests
+  des anciens rapports sans rapport global, tests i18n et tests d'impression.
+
+Problème P7 — Statuts NEW et MODIFIED fusionnés dans active
+- Fichiers concernés : src/ui/presentation.py:110-118,
+  frontend/src/components/issues/IssueCard.jsx:43,
+  frontend/src/pages/IssuesPage.jsx:74.
+- Comportement actuel : _map_scope convertit NEW et MODIFIED en active ; l'onglet principal
+  regroupe ces constats, et seuls les statuts fixed, existing, unknown apparaissent comme
+  différences. La synthèse et les résumés parlent de « nouveaux » et d'« aggravés ».
+- Problème constaté : l'utilisateur ne peut pas distinguer un constat nouveau d'un constat
+  modifié/aggravé, ni filtrer sur NEW, MODIFIED, EXISTING, FIXED, UNKNOWN. La sémantique
+  demandée n'est pas visible dans les cartes. CONFIRMÉ.
+- Modification proposée : conserver NEW, MODIFIED, EXISTING, FIXED, UNKNOWN dans le DTO
+  (avec compatibilité active pour les consommateurs existants), afficher un badge de statut
+  explicite dans chaque carte et ajouter un filtre de statut.
+- Tests nécessaires : tests de mapping pour les cinq statuts et les cas manquants ; tests UI
+  des badges et du filtre ; tests de non-régression avec les anciens rapports qui ne
+  contiennent que FIXED/EXISTING/NEW/MODIFIED.
+
+Problème P8 — Filtres et informations des constats incomplets
+- Fichiers concernés : frontend/src/components/issues/IssueFilters.jsx:14,
+  frontend/src/pages/IssuesPage.jsx:295,
+  frontend/src/components/issues/IssueCard.jsx:43.
+- Comportement actuel : filtres limités à la gravité et au domaine ; pas de filtre agent,
+  statut ou fichier. L'identifiant unique n'apparaît pas dans l'en-tête de la carte (il est
+  seulement dans data-issue-id et dans les détails dépliés) ; l'extrait de code et la preuve
+  sont dans les détails ; preuve déterministe, explication et recommandation sont présentées
+  dans trois encadrés sans étiquette explicite de source.
+- Problème constaté : impossible de retrouver rapidement un constat par identifiant, agent ou
+  fichier ; risque de confondre preuve factuelle et interprétation LLM. Les captures 04–08
+  montrent également des cartes répétitives pour une même fonction et des tests signalés
+  comme dette technique. CONFIRMÉ.
+- Modification proposée : ajouter recherche et filtres agent/statut/fichier ; afficher l'ID
+  unique dans l'en-tête ; séparer visuellement « Preuve déterministe », « Interprétation LLM »
+  et « Recommandation » ; conserver les textes originaux et marquer explicitement les
+  recommandations génériques.
+- Tests nécessaires : tests de filtrage combiné, test de présence de l'ID, tests d'affichage
+  des preuves et des traductions, test d'accessibilité clavier.
+
+Problème P9 — Historique insuffisamment filtrable et peu explicite
+- Fichiers concernés : frontend/src/pages/HistoryPage.jsx:28,
+  src/ui/presentation.py:1365-1422.
+- Comportement actuel : seule une recherche texte par projet/PR existe. Colonnes : projet, PR,
+  date, résultat général, critiques, importants, actions. Pas de filtres par dépôt, PR, date,
+  statut, utilisateur ou résultat ; pas de pagination ; l'identifiant de revue n'est pas
+  affiché ; le badge « Partiel » n'explique pas quels agents ont échoué.
+- Problème constaté : l'historique ne répond pas au besoin de traçabilité et sera inutilisable
+  en multi-utilisateur. CONFIRMÉ par le code et la capture 14.
+- Modification proposée : ajouter filtres combinables, pagination, affichage de l'ID et du
+  détail des agents dégradés, et filtrer côté backend selon l'utilisateur connecté.
+- Tests nécessaires : tests API des filtres et de la pagination, tests d'isolation par
+  utilisateur, tests UI des états vide/erreur/partiel.
+
+Problème P10 — Nouvelle analyse sans contrôle préalable ni confirmation
+- Fichier concerné : frontend/src/pages/NewReviewPage.jsx:181-235.
+- Comportement actuel : le formulaire valide le format de l'URL GitHub, le workspace, le
+  budget et l'email, puis crée immédiatement le job. Il n'y a pas de vérification préalable
+  d'accès au dépôt/à la PR, de détection des métadonnées de PR, ni d'étape de confirmation.
+  Le titre parle de revue complète alors que l'évaluation des datasets est optionnelle.
+  L'avertissement SMTP apparaît dans les captures avant même l'activation de la notification.
+- Problème constaté : l'utilisateur peut lancer une analyse coûteuse sur une URL inaccessible
+  ou avec un malentendu sur les options. Les captures 02–03 montrent un formulaire long avec
+  le bouton de lancement en bas. CONFIRMÉ visuellement et par le code ; cause exacte de
+  l'affichage permanent de l'avertissement SMTP à confirmer dans le composant de notification.
+- Modification proposée : ajouter une étape de pré-vérification en lecture seule (format,
+  dépôt accessible, PR existante, métadonnées), un récapitulatif de confirmation, et
+  n'afficher l'avertissement SMTP que si la notification est demandée. Conserver un mode
+  direct documenté si l'utilisateur le choisit.
+- Tests nécessaires : tests des URL invalides/inaccessibles, tests de pré-vérification, tests
+  de confirmation, tests d'annulation, tests de non-création de job sans validation.
+
+Problème P11 — Statistiques de couverture non exposées dans l'interface
+- Fichiers concernés : src/ui/presentation.py, src/ui/benchmarks.py, src/ui/templates.
+- Comportement actuel : les rapports bruts contiennent des éléments utiles (files_analyzed,
+  languages_analyzed, unsupported_languages, parse_errors, analysis_errors, warnings,
+  skipped_files, degraded_agents), mais le DTO de présentation et les pages React n'exposent
+  pas un bloc de couverture global : fichiers analysés/ignorés, limites, avertissements,
+  erreurs, couverture par agent.
+- Problème constaté : l'utilisateur ne peut pas juger la complétude réelle de l'analyse.
+  CONFIRMÉ par comparaison des données persistées et du DTO.
+- Modification proposée : ajouter un résumé de couverture par revue et par agent, avec
+  valeurs nulles/indisponibles explicites, et l'afficher dans le tableau de bord, les rapports
+  et le PDF/JSON.
+- Tests nécessaires : tests de présence des champs de couverture, tests d'absence de zéro
+  inventé, tests de cohérence entre JSON brut et DTO.
+
+Problème P12 — Paramètres et préférences sans profil utilisateur
+- Fichiers concernés : frontend/src/pages/SettingsPage.jsx:51,
+  frontend/src/utils/preferences.js.
+- Comportement actuel : langue et email sont stockés uniquement dans localStorage ; aucune
+  notion de compte, de nom, de mot de passe, d'avatar ou de menu utilisateur. La page affiche
+  « Aucune adresse email enregistrée » et indique que les préférences restent dans le
+  navigateur. Le budget est affiché « 8 / 10000 » sans libellé explicite sur la signification
+  du numérateur.
+- Problème constaté : les préférences ne suivent pas l'utilisateur d'un appareil à l'autre et
+  ne sont pas protégées ; l'exigence de profil et de préférences persistées côté compte n'est
+  pas satisfaite. CONFIRMÉ.
+- Modification proposée : rattacher les préférences au compte après livraison de
+  l'authentification ; conserver éventuellement un cache local non sensible ; clarifier le
+  libellé du budget.
+- Tests nécessaires : tests de persistance des préférences côté backend, tests de changement
+  de langue, tests d'isolation des préférences entre utilisateurs.
+
+================================================================================
+5. PROBLÈMES VISUELS IDENTIFIÉS
+================================================================================
+
+Problème P13 — Message positif contradictoire dans l'en-tête
+- Fichiers concernés : frontend/src/i18n/locales/fr.json:4, Header.jsx:31, Sidebar.jsx:72.
+- Comportement actuel : la marque affiche en permanence « Votre code sous bonne garde » (et
+  équivalents EN/AR), même lorsque le tableau de bord affiche « Attention requise » et
+  5 critiques/5 importants.
+- Problème constaté : message rassurant contredit par l'état réel de l'analyse ; il peut
+  minimiser des problèmes critiques. CONFIRMÉ par la capture 01 et les locales.
+- Modification proposée : soit remplacer par une formule neutre de type « Revue de code et
+  détection de régressions », soit réserver les messages positifs aux états réellement
+  conformes et les nuancer lorsque des constats actifs existent.
+- Tests nécessaires : test de rendu des trois états (bon, attention requise, partiel/erreur)
+  vérifiant qu'aucun message positif n'est affiché à contresens ; test de parité FR/EN/AR.
+
+Problème P14 — Troncature des cartes d'évaluation, listes internes et badge « Disponible » ambigu
+- Fichiers concernés : EvaluationPage.jsx:51-137, ReportSection.jsx:306.
+- Comportement actuel : les libellés et valeurs des cartes d'évaluation utilisent truncate et
+  slice(0, 4), d'où des textes coupés comme « RAPPEL GLOBAL PERSIS… », « TAUX SYNTAXE VALIDE … » ;
+  la liste des fichiers d'un rapport est limitée à max-h-52 overflow-y-auto à l'intérieur de
+  la carte ; le badge « Disponible » est attribué dès que le fichier de rapport existe, y
+  compris quand le harness SWE-bench est not_evaluated.
+- Problème constaté : informations importantes masquées ou difficiles à lire ; badge
+  « Disponible » pouvant laisser croire que la validation officielle est disponible.
+  CONFIRMÉ par les captures 17–18 et le code.
+- Modification proposée : supprimer la troncature des libellés critiques ou utiliser une grille
+  adaptative avec retour à la ligne ; remplacer le scroll interne par un aperçu + « voir tous
+  les fichiers » ; distinguer les badges « Rapport disponible » et « Validation officielle non
+  exécutée ».
+- Tests nécessaires : tests de rendu avec libellés longs, test d'accessibilité, test du badge
+  pour harness=not_evaluated, test de repli des listes longues.
+
+Problème P15 — Densité visuelle et lisibilité des constats
+- Fichiers concernés : IssuesPage.jsx:74, IssueCard.jsx:43.
+- Comportement actuel : la page des constats enchaîne de nombreuses cartes similaires sans
+  regroupement par fichier/fonction ; plusieurs constats se recouvrent sur la même fonction ;
+  les trois encadrés d'explication occupent une grande surface ; les tests sont signalés au
+  même niveau visuel que le code applicatif.
+- Problème constaté : fatigue visuelle, difficulté à prioriser et impression de répétition
+  (captures 04–08). CONFIRMÉ visuellement.
+- Modification proposée : regrouper par fichier ou fonction avec compteur, rendre les cartes
+  repliables par défaut au-delà d'un seuil, différencier les constats de test, et conserver
+  les informations essentielles visibles sans défilement excessif.
+- Tests nécessaires : tests de regroupement, de repli/dépliage, de comptage et de non-perte
+  de constats.
+
+================================================================================
+6. PROBLÈMES D'ERGONOMIE
+================================================================================
+
+Problème P16 — Parcours d'analyse et d'évaluation peu guidé
+- Fichiers concernés : frontend/src/pages/NewReviewPage.jsx,
+  frontend/src/pages/EvaluationPage.jsx:490-642.
+- Comportement actuel : le formulaire d'analyse est long, le bouton de lancement est en bas,
+  les options dataset/LLM/notification ne sont pas résumées dans un récapitulatif ; la
+  sélection d'un rapport d'évaluation est un état local React, non encodé dans l'URL, donc
+  non partageable et perdue au retour. Les échantillons sont limités à 50 (SAMPLE_LIMIT)
+  avec une pagination locale des instances moins visible dans l'écran de détail.
+- Problème constaté : parcours peu prévisible, impossible de partager un rapport précis, risque
+  de lancer une analyse avec une mauvaise combinaison d'options. CONFIRMÉ par le code.
+- Modification proposée : ajouter un récapitulatif avant lancement, rendre les actions
+  principales visibles (barre d'action ou bouton sticky), synchroniser
+  task/report_id/instance dans l'URL, et afficher clairement les options actives pendant le
+  suivi du job.
+- Tests nécessaires : tests de navigation avec paramètres d'URL, test de retour arrière, test
+  de récapitulatif, test de lancement avec options par défaut.
+
+Problème P17 — Textes et messages d'état à clarifier
+- Fichiers concernés : frontend/src/i18n/locales/fr.json, ReportSection.jsx, HistoryPage.jsx.
+- Comportement actuel : la page rapports dit « Quatre rapports compréhensibles » ; le badge
+  « Partiel » de l'historique ne détaille pas les agents dégradés ; le bandeau vert « Aucun
+  nouveau problème actif détecté dans ce domaine » côtoie des constats corrigés/préexistants ;
+  dans la synthèse, « Constats corrigés(s) ou préexistant(s) : 7 » apparaît alors que
+  126 constats préexistants sont comptés par ailleurs.
+- Problème constaté : ambiguïté sur ce qui est actif, corrigé, préexistant ou non analysé ; les
+  libellés ne correspondent pas toujours aux nombres affichés. CONFIRMÉ par les captures
+  09–13 et les données persistées.
+- Modification proposée : harmoniser le vocabulaire avec les statuts réels, expliciter les
+  dénominateurs, remplacer les messages génériques par des messages conditionnés aux
+  compteurs, et détailler les analyses partielles.
+- Tests nécessaires : tests de rendu pour chaque combinaison de compteurs, tests de cohérence
+  libellé/valeur, tests de traduction FR/EN/AR.
+
+================================================================================
+7. ÉTAT DE L'AUTHENTIFICATION
+================================================================================
+
+Problème P18 — Aucune authentification ni gestion de comptes
+- Fichiers concernés : src/ui/api.py, src/ui/app.py, src/ui/jobs.py, config/settings.py,
+  requirements.txt, pyproject.toml.
+- Comportement actuel : aucune route d'inscription, de connexion, de déconnexion, de
+  réinitialisation de mot de passe ou de profil ; aucun modèle utilisateur, aucune session
+  applicative, aucun user_id, aucun hachage de mot de passe, aucun CSRF, aucune limitation de
+  tentatives, aucune vérification d'email ou avatar. Les recherches de code ne trouvent que
+  server.login SMTP et des occurrences de vocabulaire sécurité.
+- Problème constaté : l'application est monoutilisateur de fait et toutes les routes API sont
+  accessibles sans identité. Toute personne ayant accès au service peut consulter, lancer ou
+  télécharger les analyses. CONFIRMÉ par le code et les captures 15–16.
+- Modification proposée : introduire un modèle utilisateur et une authentification réelle
+  (hachage Argon2id ou bcrypt, sessions sécurisées, cookies HttpOnly/SameSite, Secure lorsque
+  le contexte HTTPS le permet), validation serveur, limitation de débit, jetons de
+  réinitialisation expirants à usage unique, CSRF, pages inscription/connexion/profil et menu
+  utilisateur. Ne jamais stocker de mot de passe en clair ni exposer de secret au frontend.
+- Tests nécessaires : tests d'inscription (champs, email unique, confirmation), tests de
+  connexion (erreurs génériques, limitation), tests de réinitialisation avec jeton
+  expiré/réutilisé, tests de profil et déconnexion, tests de cookies et CSRF, tests de
+  non-divulgation de secrets.
+
+================================================================================
+8. ÉTAT DE L'ISOLATION DES DONNÉES
+================================================================================
+
+Problème P19 — Aucune isolation par utilisateur ni migration de propriété
+- Fichiers concernés : src/ui/jobs.py:214-217, src/ui/jobs.py:335-346,
+  src/ui/api.py:288-583, src/ui/presentation.py.
+- Comportement actuel : un job est identifié par {slug}-{uuid8} et stocké dans
+  reports/{slug}/job.json sans champ propriétaire. list_jobs parcourt tous les dossiers de
+  reports ; GET /api/reviews, /api/reviews/<job_id>, /status, /reports, /reports/<type>,
+  /pdf, /download n'effectuent aucun contrôle de propriétaire. Il n'existe ni base de données
+  ni schéma de migration.
+- Problème constaté : toute analyse et tout rapport sont accessibles à quiconque connaît ou
+  devine un identifiant ; un utilisateur pourrait consulter l'historique d'un autre ou
+  télécharger ses PDF/ZIP. Les benchmarks sont des résultats communs en lecture seule, mais
+  les analyses de PR sont des données privées. CONFIRMÉ par le code.
+- Modification proposée : ajouter user_id aux métadonnées de job et/ou une table de propriété
+  dans une base locale (SQLite à privilégier pour ce déploiement), filtrer toutes les lectures
+  et écritures côté serveur par utilisateur authentifié, refuser les téléchargements croisés
+  par 403/404, et prévoir une migration idempotente qui conserve les analyses sans
+  propriétaire (par exemple visibles uniquement par un administrateur ou rattachées
+  explicitement selon une règle validée) sans réinitialiser la base ni supprimer les rapports
+  existants.
+- Tests nécessaires : tests d'isolation entre deux utilisateurs pour la liste, le détail, le
+  statut, les rapports JSON/PDF/ZIP, l'historique et les préférences ; test de refus de
+  téléchargement croisé ; test de migration d'anciens jobs sans propriétaire ; test d'accès
+  administrateur ; test de conservation des fichiers existants.
+
+Points positifs d'isolation technique déjà présents :
+- Confinement des chemins de rapports et contrôle is_relative_to dans src/ui/jobs.py:124-148
+  et src/ui/jobs.py:455-457.
+- Séparation stricte des espaces de données SWE-bench : GENERATION_FIELDS exclut patch,
+  test_patch, FAIL_TO_PASS, PASS_TO_PASS ; GenerationInstance lève une erreur en cas d'accès
+  à un champ d'évaluation (src/datasets/swe_bench/spaces.py:20-128).
+- Filtrage des emails masqués et configuration SMTP uniquement par environnement.
+
+================================================================================
+9. ÉTAT DE CODEREVIEWER
+================================================================================
+
+Faits vérifiés dans les résultats persistés :
+- CLS 30 : 30 échantillons, matrice TP=6, FP=3, FN=9, TN=12, accuracy 0,600, précision 0,667,
+  rappel 0,400, F1 0,500, MCC 0,218, prévalence 0,500, taux de signalement 0,300 ; IC à 95 %
+  présents ; baseline « toujours positif » F1 0,667, soit une baseline supérieure au F1 du
+  système. La tâche mesure la présence d'un commentaire de revue humaine, pas une
+  vulnérabilité ni un bug avéré.
+- CLS 200 : 200 échantillons, TP=16, FP=20, FN=88, TN=76, accuracy 0,460, précision 0,444,
+  rappel 0,154, F1 0,229, MCC -0,071 ; baseline « toujours signaler » F1 0,684. Les
+  performances sont faibles et inférieures à la baseline.
+- MSG 30 : 30 échantillons, 30 commentaires de référence, 3 constats prédits (tous
+  technical_debt), 0 paire appariée, précision/rappel/F1 0 ; 1 référence adressable
+  (0 appariée), 29 non adressables ; 3 rejets diagnostiqués (category_mismatch,
+  similarity_too_low, similarity_too_low_for_unknown_category).
+- MSG 200 : 200 échantillons, 73 constats prédits, 0 apparié ; 16 références adressables
+  (0 appariée), 184 non adressables ; 73 enregistrements d'association rejetés ; critères de
+  matching définis avant évaluation ; scoreur TF-IDF ; mode replay des constats persistés.
+- REF 30 et REF 200 : mode déterministe, edits_provider=false, llm_available=false ;
+  30/30 et 200/200 en no_change ; 0 raffinement valide ; taux de syntaxe valide 28/30
+  (0,9333) et 188/200 (0,9400) ; tests fonctionnels indisponibles.
+- REF LLM : 3 tentatives seulement, mode LLM ; statuts ok=1, no_change=1, invalid_edit=1 ;
+  taux de raffinement valide 0,3333 ; syntaxe valide 3/3 ; échantillon trop petit pour
+  conclure ; pas de dimensions fonctionnelles ni d'IC dans ce rapport.
+
+Problème P20 — Les résultats CodeReviewer sont affichés sans le contexte indispensable
+- Fichiers concernés : frontend/src/pages/EvaluationPage.jsx,
+  src/ui/benchmarks.py:374-1462.
+- Comportement actuel : les cartes affichent quelques chiffres clés (souvent tronqués) et la
+  page détail ne rend pas les tableaux de métriques, baselines, IC, exemples TP/FP/TN/FN,
+  diagnostics MSG, ni distributions de statuts REF pourtant calculés.
+- Problème constaté : un F1 de 0,500 ou 0,229 est présenté sans baseline supérieure ni
+  effectif ; un 0 MSG est présenté sans dénominateur adressable (1/16) ni raisons de rejet ;
+  les runs REF déterministes à 0 raffinement valide ne sont pas distingués visuellement d'un
+  run LLM. Risque de lecture scientifiquement trompeuse. CONFIRMÉ par le code et les captures
+  17–18.
+- Modification proposée : afficher dans les trois niveaux demandés (cartes de synthèse,
+  historique des runs, rapport détaillé) les définitions, dénominateurs, baselines, exemples
+  et limites ; marquer clairement le mode deterministic/llm, la taille d'échantillon et
+  l'absence de validation fonctionnelle. Ne pas modifier les seuils, prompts ou agents pour
+  améliorer artificiellement les chiffres.
+- Tests nécessaires : tests de rendu des tableaux CLS/MSG/REF, tests de présence des
+  dénominateurs et baselines, test de distinction déterministe/LLM, test d'absence de valeur
+  inventée quand functional_tests.available=false.
+
+Problème P21 — Historique et métadonnées de runs CodeReviewer incomplets dans l'interface
+- Fichiers concernés : frontend/src/pages/EvaluationPage.jsx,
+  src/ui/benchmarks.py:1186-1222, src/ui/benchmarks.py:2088-2165.
+- Comportement actuel : l'interface liste les rapports présents dans le dossier, sans filtres
+  par date/statut/tâche et sans vue consolidée d'historique ; le détail n'est pas accessible
+  par URL ; certains champs de métadonnées demandés (version de dataset, split, taille
+  d'échantillon, configuration complète, source) ne sont pas tous exposés dans l'écran.
+- Problème constaté : impossible de retrouver ou comparer facilement plusieurs exécutions
+  d'une même tâche ; la traçabilité des runs n'est pas visible par l'utilisateur final.
+  CONFIRMÉ.
+- Modification proposée : exposer une vue « historique des runs » avec filtres et métadonnées,
+  tout en conservant les fichiers persistés comme source unique ; ne pas recalculer les
+  métriques.
+- Tests nécessaires : tests API de métadonnées, tests de filtres, tests de navigation par URL
+  vers un rapport et une instance, tests historiques avec plusieurs runs.
+
+================================================================================
+10. ÉTAT DE SWE-BENCH
+================================================================================
+
+Faits vérifiés :
+- Séparation génération/évaluation : conforme, avec GENERATION_FIELDS, EVALUATION_ONLY_FIELDS,
+  split_instance et assert_generation_isolation dans src/datasets/swe_bench/spaces.py. Le
+  générateur src/datasets/swe_bench/patch_generator.py utilise un worktree et git diff,
+  interdit les chemins de tests et applique git apply --check.
+- Run de résolution : 5 instances, génération ok=4, llm_error=1 (psf__requests-2873, prompt
+  trop volumineux : 12 411 tokens estimés au-delà de la limite 12 000), valid_patch_rate=0,8.
+  Le bloc resolution indique not_evaluated avec raison « harness non demandé (--run-harness) ».
+- Rapport officiel du harness le plus récent : agents-pred-wrapper2-20261225.json, 5 soumises,
+  4 complétées, 1 résolue (pallets__flask-4169), 3 non résolues, 1 patch vide, 0 erreur
+  d'infrastructure, 4 images Docker swebench non supprimées (à conserver). Le log final montre
+  le harness exécuté avec .venv-swebench/Scripts/python.exe et un taux de résolution officiel
+  de 0,2 (1/5).
+- Rapport statique : généré avec le harness wrapper2 comme référence ; patches_generated=4,
+  patches_applying_cleanly=4, harness_validated=4, confirmed_resolutions=1, tests_executed=4,
+  tests_passed=1, official_resolution=0,2. Les prérequis du script statique signalent pourtant
+  que le paquet swebench n'est pas installé dans .venv (environnement différent de
+  .venv-swebench).
+
+Problème P22 — Libellé « Validées harness 4 » et incohérences de statut harness
+- Fichiers concernés : src/ui/benchmarks.py:2076-2082, src/ui/benchmarks.py:1812-1817,
+  src/ui/benchmarks.py:2341, src/datasets/swe_bench/offline_eval.py:230-264,
+  src/datasets/swe_bench/states.py:122-143.
+- Comportement actuel : harness_validated est défini comme harness_judged (nombre d'instances
+  jugées par le harness, ici 4), alors que confirmed_resolutions vaut 1. La carte et la
+  synthèse affichent « Validées harness 4 », ce qui peut être lu comme 4 résolutions
+  confirmées. Le rapport de résolution, lui, indique harness=not_evaluated ; le rapport
+  statique indique harness.status=evaluated avec harness_judged=4. De plus,
+  _build_swebench_resolution contient une valeur codée en dur (« Résolution confirmée »,
+  « non évaluée ») même si le statut de résolution est évalué, bug latent confirmé par lecture
+  du code. Le script statique utilise .venv et signale swebench absent, alors que le harness a
+  tourné dans .venv-swebench.
+- Problème constaté : confusion entre patches générés, patches appliqués, instances jugées,
+  tests exécutés, tests réussis et résolutions officiellement confirmées ; deux sources de
+  vérité donnent des statuts harness contradictoires. CONFIRMÉ par les fichiers persistés et
+  le code.
+- Modification proposée : renommer explicitement les clés (instances_judged_by_harness,
+  confirmed_resolutions, official_resolution_rate) et supprimer le libellé ambigu « Validées
+  harness » ; corriger la valeur codée en dur de _build_swebench_resolution ; réconcilier le
+  rapport de résolution avec le rapport officiel wrapper2 existant sans relancer le harness ni
+  fabriquer de résultat ; conserver les fichiers sources et les 4 images Docker. Enregistrer
+  l'environnement Python réellement utilisé et vérifier les prérequis dans cet environnement.
+- Tests nécessaires : tests de comptage distinguant jugées/résolues/échouées ; test du cas
+  resolution=not_evaluated ; test du cas resolution=evaluated pour vérifier l'absence de
+  « non évaluée » codée en dur ; test de cohérence entre tests_passed, confirmed_resolutions
+  et official_resolution_rate ; test de non-régression de la séparation génération/évaluation.
+
+Problème P23 — Circuit SWE-bench et limites peu visibles
+- Fichiers concernés : frontend/src/pages/EvaluationPage.jsx,
+  src/ui/benchmarks.py:1466-2084, scripts/run_swebench_static_eval.py:49-75.
+- Comportement actuel : l'interface carte affiche un badge « Disponible » même pour la
+  résolution dont le harness est not_evaluated, et ne rend pas les graphiques du circuit en
+  12 étapes ni le détail complet des états de validation. Les résultats portent sur 5
+  instances seulement, avec un patch vide et un échec LLM sur une instance ; cette faible
+  taille n'est pas assez visible dans la carte.
+- Problème constaté : l'utilisateur peut surestimer la validation officielle et ne voit pas
+  pourquoi une instance n'a pas été résolue ni quelles étapes ont réellement été exécutées.
+  CONFIRMÉ par les captures 17–18 et les données persistées.
+- Modification proposée : afficher un panneau de statut par rapport (diagnostic, génération,
+  validation statique, harness officiel) avec les compteurs et dénominateurs ; afficher
+  explicitement « Validation officielle non exécutée » lorsque c'est le cas ; afficher la
+  taille d'échantillon et un avertissement faible échantillon ; afficher les raisons d'échec
+  de génération sans les confondre avec un bug non résolu.
+- Tests nécessaires : tests UI des badges par statut, tests d'affichage des 12 étapes, tests
+  des compteurs à 5 instances, test d'avertissement petit échantillon, test du cas llm_error.
+
+================================================================================
+11. VÉRIFICATION DES MÉTRIQUES AFFICHÉES
+================================================================================
+
+- Tableau de bord Cubic : affiché 5 critiques, 5 importants, 0 remarque, 10 actifs,
+  143 au total. Données : sécurité 0 actif (7 corrigés, 3 existants), dette 5 NEW + 5 MODIFIED
+  actifs (dont 5 HIGH et 5 MEDIUM), 123 EXISTING ; total 143. Verdict : cohérent, mais « 143 »
+  mélange actifs, corrigés et préexistants sans détail complet dans l'en-tête.
+- Carte Sécurité : 10 constats, 0 nouveau, 0 modifié, 7 corrigés, 3 préexistants. JSON brut :
+  10 findings, statuts FIXED=7, EXISTING=3, sévérités HIGH=7, MEDIUM=3. Verdict : cohérent.
+- Carte Qualité : 133 constats, 5 nouveaux, 5 aggravés, 0 corrigé, 123 préexistants. JSON brut :
+  133 findings, NEW=5, MODIFIED=5, EXISTING=123 ; 10 complexity, 36 long_function,
+  85 code_duplication, 2 large_class. Verdict : cohérent, au vocabulaire près (« aggravés » au
+  lieu de MODIFIED).
+- Synthèse finale : Critique 5, Important 5, Remarque 0, Corrigé 7, Préexistant 126,
+  constats 17 ; note « Constats corrigés(s) ou préexistant(s) : 7 ». La synthèse brute a
+  total_findings=17 (10 actifs + 7 corrigés, hors 126 préexistants), alors que les chips
+  globaux incluent 126 préexistants (143 au total). Verdict : INCOHÉRENCE DE DÉNOMINATEUR
+  CONFIRMÉE : 17, 126, 7 et 143 ne représentent pas le même périmètre.
+- CLS 30 : affiché F1 0,500, accuracy 0,600, rappel 0,400, précision 0,667. JSON : exactement
+  ces valeurs ; matrice TP=6, FP=3, FN=9, TN=12 ; baseline positive F1=0,667. Verdict :
+  chiffres conformes, mais performance inférieure à la baseline, non signalée dans la carte.
+- CLS 200 : affiché F1 0,229, accuracy 0,460, rappel 0,154, précision 0,444. JSON : exactement
+  ces valeurs ; matrice 16/20/88/76 ; baseline positive F1=0,684. Verdict : chiffres conformes,
+  performance faible et baseline supérieure.
+- MSG 30 / 200 : affiché précision, rappel, F1 à 0. JSON : 0 paire appariée ; 1/16 références
+  adressables sur 200 ; 3/73 constats prédits ; critères de matching stricts. Verdict :
+  chiffres exacts mais dénominateur et raisons de rejet absents de la carte.
+- REF 30 / 200 : affiché taux de raffinement valide 0 ; syntaxe 0,9333 / 0,9400. JSON : mode
+  déterministe, no_change 30/30 et 200/200, valid=0, syntaxe 28/30 et 188/200. Verdict :
+  chiffres conformes ; le mode déterministe sans fournisseur d'édition explique le zéro et
+  doit être affiché.
+- REF LLM : affiché 3 tentatives, 1 valide, taux 0,3333, syntaxe 1,0000. JSON : 3 échantillons,
+  ok=1, no_change=1, invalid_edit=1. Verdict : conforme, échantillon très faible.
+- SWE-bench static : affiché 5 instances, 4 patches générés, 4 appliqués, « Validées harness 4 ».
+  JSON : harness_validated=4 = harness_judged, mais confirmed_resolutions=1, tests_passed=1,
+  official_resolution=0,2. Verdict : LIBELLÉ TROMPEUR CONFIRMÉ : 4 instances jugées,
+  1 résolution confirmée.
+- SWE-bench resolution : affiché 5 instances, valid_patch_rate=0,8000, harness not_evaluated.
+  JSON : 4 générés/5, 1 llm_error ; statut harness non évalué ; harness officiel séparé :
+  4 complétées, 1 résolue. Verdict : chiffres exacts, mais le taux de patch valide ne doit pas
+  être confondu avec le taux de résolution officielle 0,2.
+- SWE-bench diagnosis : affiché 5 instances, faux positifs 0,2, Youden -0,2. JSON :
+  forward_false_alarm_rate=0.2, discrimination_youden_j=-0.2, 5 évaluées. Verdict : conforme.
+- Budget LLM Paramètres : affiché « 8 / 10000 ». config/settings.py:22 définit 20 par défaut ;
+  l'API expose la valeur effective de la configuration ; la valeur 8 vient probablement d'une
+  surcharge locale non inspectée (.env non lu). Verdict : HYPOTHÈSE À VÉRIFIER : libellé
+  ambigu, source exacte du 8 non inspectée.
+
+Problème P24 — Incohérence des dénominateurs dans la synthèse
+- Fichiers concernés : src/ui/presentation.py:413-449,
+  src/ui/presentation.py:1232-1243,
+  frontend/src/components/reports/ReportSection.jsx.
+- Comportement actuel : la section synthèse reçoit les compteurs globaux mais son rapport brut
+  compte 17 constats (actifs + corrigés) et la note affichée indique « Constats corrigés(s) ou
+  préexistant(s) : 7 ».
+- Problème constaté : l'utilisateur voit simultanément 17 constats, 126 préexistants et
+  7 corrigés sans explication de périmètre ; cela contredit l'exigence de dénominateurs clairs.
+  CONFIRMÉ.
+- Modification proposée : définir explicitement les périmètres (actifs, corrigés, préexistants,
+  total global) et appliquer le même calcul dans les chips, la synthèse, les rapports et le
+  PDF ; remplacer la note ambiguë par des lignes distinctes.
+- Tests nécessaires : tests de comptage pour un rapport réel et un rapport legacy, tests
+  d'affichage des quatre dénominateurs, tests de parité PDF/JSON/UI.
+
+================================================================================
+12. FICHIERS QUI NÉCESSITERAIENT DES MODIFICATIONS
+================================================================================
+
+Aucun de ces fichiers n'a été modifié pendant cet audit. La liste est indicative et devra
+être validée avant toute intervention.
+
+- Authentification / comptes : nouveaux modules backend d'authentification et de stockage
+  utilisateurs ; src/ui/api.py, src/ui/app.py, config/settings.py, dépendances Python si
+  autorisées. Rôle : inscription, connexion, sessions, hachage, CSRF, limitation, profil,
+  réinitialisation.
+- Isolation / migration : src/ui/jobs.py, src/ui/presentation.py, nouveau module de
+  base/migration. Rôle : ajout user_id, filtrage serveur, migration des analyses sans
+  propriétaire.
+- Frontend authentification/profil : frontend/src/App.jsx, Header.jsx, Sidebar.jsx,
+  SettingsPage.jsx, services/api.js, nouvelles pages/composants de compte, locales FR/EN/AR.
+  Rôle : pages inscription/connexion/reset/profil, menu avatar, gestion session.
+- Tableau de bord / constats : DashboardPage.jsx, IssuesPage.jsx, IssueCard.jsx,
+  IssueFilters.jsx. Rôle : ID, statuts, filtres, distribution agents, preuves/interprétations.
+- Rapports / couverture : src/ui/presentation.py, src/ui/pdf.py, ReportsPage.jsx,
+  ReportSection.jsx. Rôle : cinquième rapport global, couverture, dénominateurs, parité
+  PDF/JSON/UI.
+- Historique / nouvelle analyse : HistoryPage.jsx, NewReviewPage.jsx, src/ui/api.py.
+  Rôle : filtres, pagination, pré-vérification, confirmation, suivi par agent.
+- Évaluations : src/ui/benchmarks.py, EvaluationPage.jsx, nouveaux composants de
+  graphiques/tableaux, locales. Rôle : rendu des charts, i18n, badges réels, historique,
+  rapports détaillés.
+- SWE-bench : src/ui/benchmarks.py, éventuellement src/datasets/swe_bench/offline_eval.py et
+  scripts/run_swebench_static_eval.py uniquement après validation. Rôle : corrections de
+  libellés, réconciliation des rapports, prérequis d'environnement.
+- Tests : tests/ui/test_codeguard_api.py, tests/ui/test_benchmarks.py, nouveaux tests
+  auth/isolation/présentation, tests React existants et nouveaux. Rôle : couverture des
+  exigences et non-régression.
+- Documentation / configuration : README.md, .gitignore, éventuels fichiers de configuration
+  non secrets. Rôle : guide de lancement, migration, sécurité, exclusions de secrets/base.
+
+À ne pas modifier sans autorisation spécifique : les quatre agents validés (src/agents/,
+prompts, algorithmes, seuils, logique BASE/HEAD), les datasets et archives originales, les
+résultats historiques persistés, les images/conteneurs Docker, les valeurs de .env.
+
+================================================================================
+13. RISQUES DE RÉGRESSION
+================================================================================
+
+1. Rupture des contrats de présentation : l'ajout des statuts NEW/MODIFIED distincts, du
+   cinquième rapport et des champs user_id peut casser les tests et composants existants qui
+   supposent quatre rapports et un onglet « actifs ». Les anciens rapports ne contenant pas
+   tous ces champs doivent rester lisibles.
+2. Tests existants : les suites backend et frontend n'ont pas été rejouées pendant l'audit ;
+   toute modification devra être précédée et suivie d'une exécution complète. Les textes et
+   snapshots actuels (« Rapport 1 sur 4 », onglets, badges) seront impactés.
+3. Authentification globale : protéger toutes les routes peut casser le chargement initial de
+   la SPA, le proxy Vite, la page de configuration, les benchmarks en lecture seule ou les
+   téléchargements PDF. Les cookies Secure/SameSite, le CSRF et le CORS doivent être testés en
+   local HTTP et HTTPS.
+4. Migration des données : les jobs existants n'ont pas de user_id ; une migration destructive
+   ou un reset de base ferait perdre les analyses persistées. Il faut une migration idempotente,
+   des sauvegardes et des tests sur les deux jobs historiques.
+5. Concurrence file-based + base de données : les jobs tournent dans des threads daemon ;
+   l'ajout d'une base doit gérer les accès concurrents, les transactions et les pannes sans
+   corrompre job.json.
+6. Recalcul ou modification des résultats d'évaluation : réexécuter les agents, modifier les
+   seuils MSG/REF/CLS ou régénérer les sorties pourrait altérer les résultats historiques et la
+   reproductibilité. Les corrections doivent d'abord être des corrections de présentation et de
+   traçabilité.
+7. SWE-bench / Docker : le harness a déjà produit des résultats officiels et 4 images swebench
+   restent présentes ; toute relance ou nettoyage serait risqué et n'est pas autorisé. La
+   réconciliation doit réutiliser les rapports persistés, sans fabriquer ni supprimer de
+   preuves. Le double environnement .venv / .venv-swebench doit être explicitement documenté.
+8. i18n : les libellés backend d'évaluation sont majoritairement français ; les traduire peut
+   faire échouer les tests de parité de clés et introduire des problèmes RTL/LTR. Il faut
+   tester les trois langues et l'isolation des identifiants techniques.
+9. Performance frontend : rendre tous les graphiques d'évaluation et les détails de couverture
+   peut alourdir la page ; il faut limiter les rendus, conserver la pagination et éviter de
+   recalculer les données à chaque affichage.
+10. Dépendances npm : l'audit précédent signalait 3 avis de production et 8 de développement ;
+    npm audit fix --force n'a pas été exécuté et forcerait des montées de version majeures.
+    Toute installation ou mise à jour de paquet nécessite une autorisation explicite.
+11. Sécurité des secrets : l'ajout de l'authentification ne doit jamais exposer les clés API,
+    le mot de passe SMTP ou les jetons dans les logs, les réponses /api/config, les PDF ou les
+    rapports ; .env doit rester hors livrables.
+
+================================================================================
+14. PLAN DE RÉALISATION PROPOSÉ
+================================================================================
+
+Phase A — Audit en lecture seule (terminée)
+- Livrable : présent rapport.
+- État : aucune modification effectuée.
+- Arrêt obligatoire : attendre l'autorisation explicite de l'utilisateur avant toute écriture.
+
+Phase B — Authentification, comptes et isolation des données
+1. Définir le schéma utilisateur et de propriété des analyses ; choisir le stockage local
+   (SQLite recommandé) et une migration idempotente des jobs existants sans perte.
+2. Implémenter inscription, connexion, déconnexion, profil, changement de langue/email,
+   réinitialisation par jeton expirant ; hachage sécurisé ; cookies et CSRF ; limitation de
+   débit ; validation serveur.
+3. Ajouter le contrôle de propriétaire sur toutes les routes d'analyses, statuts, rapports,
+   PDF, ZIP et historique ; laisser les benchmarks communs en lecture seule contrôlée.
+4. Ajouter les pages et le menu utilisateur React, les traductions FR/EN/AR.
+5. Tests de sortie : inscription/connexion/reset, cookies/CSRF, isolation croisée
+   liste/détail/PDF/ZIP, migration sans perte, tests de non-régression.
+
+Phase C — Résultats, constats et rapports
+1. Corriger la sémantique des statuts (NEW, MODIFIED, EXISTING, FIXED, UNKNOWN) et les
+   compteurs par domaine, agent et sévérité ; harmoniser les dénominateurs de la synthèse.
+2. Enrichir le tableau de bord (ID de revue, répartition, agents, évolution) et les constats
+   (ID visible, filtres agent/statut/fichier, séparation preuve/interprétation/recommandation).
+3. Ajouter le cinquième rapport global et le bloc de couverture ; assurer la parité
+   JSON/PDF/UI et corriger les listes tronquées ou à scroll interne.
+4. Compléter l'historique (filtres, pagination) et le parcours de nouvelle analyse
+   (pré-vérification accessible, récapitulatif, confirmation, suivi).
+5. Tests de sortie : tests DTO/UI/PDF/JSON des cinq rapports, tests des filtres et de la
+   pagination, tests des anciens rapports, tests d'isolation combinés avec l'authentification.
+
+Phase D — Évaluations CodeReviewer et SWE-bench
+1. Rendre les graphiques et diagnostics déjà produits par le backend dans la page React, avec
+   définitions, dénominateurs, baselines, IC, exemples et limites.
+2. Ajouter les badges de mode deterministic/llm, la taille d'échantillon, l'historique des runs
+   et les filtres ; conserver les seuils et critères existants sans les ajuster pour embellir
+   les résultats.
+3. Corriger les libellés SWE-bench (harness_judged distingué de confirmed_resolutions), la
+   valeur codée en dur de _build_swebench_resolution, la cohérence entre rapport de résolution
+   et rapport officiel wrapper2, et les prérequis .venv/.venv-swebench.
+4. Afficher explicitement « Validation officielle non exécutée » quand le harness n'a pas jugé,
+   et le taux de résolution officiel 1/5 = 0,2 sous son vrai dénominateur.
+5. Tests de sortie : tests CLS/MSG/REF, tests de rendu des graphiques, tests de statut harness
+   évalué/non évalué, tests de non-régression des fichiers persistés et des rapports officiels.
+
+Phase E — Finitions visuelles, ergonomie et accessibilité
+1. Remplacer le slogan contradictoire par un message neutre ou contextuel.
+2. Corriger les troncatures, les scrolls internes, la densité des constats et les libellés
+   d'état.
+3. Vérifier les trois langues, le RTL arabe, les contrastes, le clavier, les états
+   vides/erreur/partiel et l'affichage mobile.
+4. Tests de sortie : tests UI FR/EN/AR, tests d'accessibilité de base, vérification manuelle
+   dans le navigateur après autorisation.
+
+Commandes de validation à exécuter uniquement après autorisation :
+- Backend : .venv\Scripts\python.exe -m pytest
+- Qualité Python : .venv\Scripts\python.exe -m ruff check .
+- Frontend : cd frontend && npm test && npm run build
+- Audit npm : cd frontend && npm audit (sans --force)
+- Vérification live : démarrer Flask + Vite, tester les parcours analyse, constats, rapports,
+  historique, authentification, évaluation ; ne jamais lancer de suppression Docker, de
+  réinstallation de datasets ou de modification des agents sans accord spécifique.
+
+================================================================================
+HYPOTHÈSES RESTANT À VÉRIFIER AVANT IMPLÉMENTATION
+================================================================================
+
+1. Parité PDF/JSON des quatre rapports existants : non comparée pendant cet audit ; à tester
+   avant d'ajouter le cinquième rapport.
+2. Valeur effective du budget LLM « 8 » : observée dans les captures ; config/settings.py
+   définit 20 par défaut. La source exacte (surcharge d'environnement) n'a pas été inspectée
+   car .env n'a pas été lu.
+3. Affichage permanent de l'avertissement SMTP : confirmé sur les captures ; la logique exacte
+   du composant de notification doit être vérifiée avant correction.
+4. Rendu live de l'ancienne interface Flask face à React : le code et les templates existent ;
+   aucun serveur n'a été lancé pendant cet audit.
+5. Accessibilité et contraste en conditions réelles : à vérifier dans le navigateur, pas
+   seulement par lecture du CSS.
+6. Formats des rapports historiques : les deux jobs persistés n'ont pas tous les champs
+   récents ; toute migration devra être testée sur ces fichiers réels sans les modifier.
+
+================================================================================
+ARRÊT OBLIGATOIRE — aucune modification, installation, migration, suppression ou action
+Docker/Git n'a été effectuée sur les fichiers existants du projet. Ce fichier texte contient
+uniquement le rapport d'audit demandé. Attendre l'autorisation explicite avant de commencer
+la première modification.
+================================================================================

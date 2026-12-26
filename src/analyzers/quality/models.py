@@ -25,6 +25,7 @@ class QualityAnalysisResult(BaseModel):
     languages_analyzed: list[str] = Field(default_factory=list)
     unsupported_languages: list[str] = Field(default_factory=list)
     parse_errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     summary: str = ""
 
     def counts_by_status(self) -> dict[str, int]:

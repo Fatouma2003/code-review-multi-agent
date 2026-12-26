@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Revue de code multi-agents{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Lancer une revue de Pull Request</h1>
+  <p class="muted">
+    Analyse BASE/HEAD : dépendances, dette technique, sécurité et synthèse consolidée.
+    Le pipeline enchaîne ensuite automatiquement les évaluations datasets locales et leurs
+    rapports persistés dans les benchmarks.
+  </p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ url_for('create_review') }}" class="review-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
+    <label for="pr_url">URL de la Pull Request GitHub</label>
+    <input id="pr_url" name="pr_url" type="url" required
+           placeholder="https://github.com/owner/repository/pull/123"
+           value="{{ form.pr_url if form else '' }}">
+
+    <label for="workspace_name">Nom du workspace (optionnel)</label>
+    <input id="workspace_name" name="workspace_name" type="text" maxlength="80"
+           placeholder="workspace-revue"
+           value="{{ form.workspace_name if form else '' }}">
+
+    <label for="max_llm_calls">Budget maximal d'appels LLM (optionnel)</label>
+    <input id="max_llm_calls" name="max_llm_calls" type="number" min="1" max="10000"
+           placeholder="20"
+           value="{{ form.max_llm_calls if form else '' }}">
+
+    <label class="checkbox">
+      <input type="checkbox" name="no_llm" value="1" {% if form and form.no_llm %}checked{% endif %}>
+      Mode sans LLM (constats déterministes uniquement)
+    </label>
+
+    <label class="checkbox">
+      <input type="checkbox" name="run_datasets" value="1"
+             {% if not form or form.run_datasets %}checked{% endif %}>
+      Enchaîner automatiquement les évaluations datasets après la revue
+    </label>
+
+    <button type="submit">Lancer la revue</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Revues existantes</h2>
+  {% if jobs %}
+  <table class="jobs">
+    <thead>
+      <tr><th>Identifiant</th><th>Pull Request</th><th>Statut</th><th>Créée le</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for job in jobs %}
+      <tr>
+        <td><a href="{{ url_for('review_detail', job_id=job.id) }}">{{ job.id }}</a></td>
+        <td class="break">{{ job.pr_url }}</td>
+        <td><span class="badge status-{{ job.status }}">{{ job.status }}</span></td>
+        <td>{{ job.created_at }}</td>
+        <td><a href="{{ url_for('review_detail', job_id=job.id) }}">Détail</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Aucune revue enregistrée.</p>
+  {% endif %}
+</section>
+{% endblock %}

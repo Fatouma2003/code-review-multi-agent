@@ -2,7 +2,6 @@
 import json
 
 import pytest
-
 from src.agents.synthesizer_agent.agent import (
     SynthesizerAgent,
     SynthesizerAgentError,
@@ -95,12 +94,33 @@ def make_report(
 
 
 def run_with_report(report):
+    """Relie chaque constat du LLM à un constat source synthétique (anti-invention)."""
+    report = json.loads(json.dumps(report))
+    source_findings = []
+    for index, item in enumerate(report.get("correlated_findings", [])):
+        source_id = f"TD-SYN-{index}"
+        item["finding_ids"] = [source_id]
+        source_findings.append(
+            {
+                "id": source_id,
+                "severity": str(item.get("severity", "low")).upper(),
+                "status": str(item.get("status", "existing")).upper(),
+                "category": "maintainability",
+                "title": item.get("title", "Test finding"),
+                "file": (item.get("files") or ["src/example.ts"])[0],
+                "line": 1,
+                "description": item.get("description", ""),
+                "evidence": "Evidence from the source report.",
+                "explanation": "",
+                "recommendation": item.get("recommendation", ""),
+            }
+        )
     fake_llm = FakeLLM(json.dumps(report))
     agent = SynthesizerAgent(fake_llm)
 
     result = agent.run(
         dependency_report={"findings": []},
-        debt_report={"findings": []},
+        debt_report={"findings": source_findings},
         security_report={"findings": []},
     )
     return result, fake_llm
@@ -219,3 +239,16 @@ def test_missing_llm_is_rejected():
 def test_llm_without_complete_method_is_rejected():
     with pytest.raises(SynthesizerAgentError, match="complete"):
         SynthesizerAgent(object())
+
+
+def test_synthesis_finding_without_valid_source_is_dropped():
+    fake_llm = FakeLLM(json.dumps(make_report(findings=[make_finding("existing", "low", "Inventé")])))
+    agent = SynthesizerAgent(fake_llm)
+    result = agent.run(
+        dependency_report={"findings": []},
+        debt_report={"findings": []},
+        security_report={"findings": []},
+    )
+    assert result["total_findings"] == 0
+    assert result["correlated_findings"] == []
+    assert any("sans référence source valide" in x for x in result["limitations"])

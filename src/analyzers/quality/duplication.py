@@ -1,10 +1,12 @@
-﻿"""Détection conservatrice de blocs de lignes dupliqués, indépendante du langage."""
+"""Détection conservatrice de blocs de lignes dupliqués, indépendante du langage."""
 
 from __future__ import annotations
 
 import re
 from collections import defaultdict
 from collections.abc import Collection
+
+from src.core.matching import text_digest
 
 COMMENT_PREFIXES = ("#", "//", "/*", "*", "<!--", "--")
 
@@ -71,7 +73,7 @@ def find_duplicate_blocks(
     findings = []
     spans: dict[str, list[tuple[int, int, frozenset[str]]]] = defaultdict(list)
 
-    for places in occurrences.values():
+    for block, places in occurrences.items():
         selected = {}
 
         for path, start, end in places:
@@ -104,6 +106,8 @@ def find_duplicate_blocks(
                     "line": start,
                     "end_line": end,
                     "other_files": others,
+                    # Condensé du contenu du bloc : identifie le bloc indépendamment de sa position.
+                    "block_hash": text_digest("\n".join(block)),
                     "evidence": (
                         f"Bloc de {min_lines} lignes identique à : "
                         f"{', '.join(others[:5])}"

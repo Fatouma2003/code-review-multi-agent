@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Rapport consolidé — {{ job.id }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Rapport consolidé — {{ job.id }}</h1>
+  <p><a href="{{ url_for('review_detail', job_id=job.id) }}">Retour au job</a></p>
+  {% if message %}
+  <p class="error">{{ message }}</p>
+  {% endif %}
+  {% if report %}
+  <dl class="meta">
+    <dt>Décision</dt><dd>{{ report.decision or "—" }}</dd>
+    <dt>Niveau de risque</dt><dd>{{ report.risk_level or "—" }}</dd>
+  </dl>
+  {% if report.summary %}
+  <h2>Synthèse</h2>
+  <p class="summary">{{ report.summary }}</p>
+  {% endif %}
+  <h2>Rapport JSON complet</h2>
+  <pre class="json">{{ report_json }}</pre>
+  {% endif %}
+  <h2>Autres rapports</h2>
+  <ul class="downloads">
+    {% for name in ("dependency", "debt", "security", "synthesis") %}
+    <li>{{ name }} :
+      {% if available[name] %}
+      <a href="{{ url_for('review_download', job_id=job.id, name=name) }}">télécharger</a>
+      {% else %}<span class="muted">indisponible</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

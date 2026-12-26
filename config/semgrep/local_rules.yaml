@@ -1,0 +1,161 @@
+# Règles Semgrep LOCALES (hors ligne) : socle étendu pour exécuter l'agent Sécurité sans accès
+# au registre semgrep.dev. Elles couvrent les motifs Python les plus fréquents et quelques secrets
+# à haute confiance ; elles ne remplacent pas les packs complets p/security-audit et p/secrets.
+# Usage : SEMGREP_CONFIGS=config/semgrep/local_rules.yaml  ou  --semgrep-config config/semgrep/local_rules.yaml
+rules:
+  - id: local.python.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "Appel de sous-processus avec shell=True : risque d'injection de commande."
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      confidence: HIGH
+  - id: local.python.eval-usage
+    languages: [python]
+    severity: ERROR
+    message: "Utilisation de eval() sur des donn\u00e9es potentiellement non fiables."
+    pattern: eval(...)
+    metadata:
+      category: security
+      cwe: "CWE-95: Eval Injection"
+      confidence: MEDIUM
+  - id: local.generic.hardcoded-aws-key
+    languages: [generic]
+    severity: ERROR
+    message: "Cl\u00e9 d'acc\u00e8s AWS cod\u00e9e en dur dans le code source."
+    pattern-regex: AKIA[0-9A-Z]{16}
+    metadata:
+      category: secrets
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      confidence: HIGH
+  - id: local.generic.hardcoded-private-key
+    languages: [generic]
+    severity: ERROR
+    message: "Cl\u00e9 priv\u00e9e cod\u00e9e en dur dans le code source."
+    pattern-regex: "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+    metadata:
+      category: secrets
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      shortDescription: "Cl\u00e9 priv\u00e9e cod\u00e9e en dur"
+      confidence: HIGH
+  - id: local.python.os-system-call
+    languages: [python]
+    severity: ERROR
+    message: "Appel os.system : risque d'injection de commande."
+    pattern: os.system(...)
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      shortDescription: "Appel os.system"
+      confidence: HIGH
+  - id: local.python.exec-usage
+    languages: [python]
+    severity: ERROR
+    message: "Utilisation de exec() : ex\u00e9cution de code arbitraire possible."
+    pattern: exec(...)
+    metadata:
+      category: security
+      cwe: "CWE-95: Eval Injection"
+      shortDescription: "Utilisation de exec()"
+      confidence: HIGH
+  - id: local.python.sql-injection-string-format
+    languages: [python]
+    severity: ERROR
+    message: "Requ\u00eate SQL construite par formatage de cha\u00eene : risque d'injection SQL."
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.execute($QUERY % $ARGS)
+          - pattern: $CUR.executemany($QUERY % $ARGS)
+          - pattern: $CUR.execute($QUERY.format(...))
+          - pattern: $CUR.executemany($QUERY.format(...))
+          - pattern: $CUR.execute($LEFT + $RIGHT)
+          - pattern: $CUR.executemany($LEFT + $RIGHT)
+          - pattern: $CUR.execute(f"...")
+          - pattern: $CUR.executemany(f"...")
+    metadata:
+      category: security
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+      shortDescription: "Injection SQL par formatage"
+      confidence: HIGH
+  - id: local.python.unsafe-pickle-deserialization
+    languages: [python]
+    severity: ERROR
+    message: "D\u00e9s\u00e9rialisation non s\u00fbre via pickle : ex\u00e9cution de code arbitraire possible."
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: _pickle.loads(...)
+      - pattern: _pickle.load(...)
+      - pattern: dill.loads(...)
+      - pattern: marshal.loads(...)
+    metadata:
+      category: security
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      shortDescription: "D\u00e9s\u00e9rialisation pickle non s\u00fbre"
+      confidence: HIGH
+  - id: local.python.unsafe-yaml-load
+    languages: [python]
+    severity: ERROR
+    message: "Chargement YAML non s\u00fbr : utiliser yaml.safe_load ou SafeLoader."
+    pattern-either:
+      - pattern: yaml.load($DATA)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.load($DATA, Loader=yaml.Loader)
+      - pattern: yaml.load($DATA, Loader=yaml.UnsafeLoader)
+      - pattern: yaml.load($DATA, Loader=yaml.CLoader)
+      - pattern: yaml.load($DATA, Loader=yaml.CUnsafeLoader)
+    metadata:
+      category: security
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      shortDescription: "Chargement YAML non s\u00fbr"
+      confidence: HIGH
+  - id: local.python.weak-hash-md5
+    languages: [python]
+    severity: WARNING
+    message: "Hachage faible MD5 : utiliser SHA-256 ou une fonction de d\u00e9rivation adapt\u00e9e."
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.new("md5", ...)
+      - pattern: hashlib.new('md5', ...)
+    metadata:
+      category: security
+      cwe: "CWE-327: Use of a Broken or Risky Cryptographic Algorithm"
+      shortDescription: "Hachage faible MD5"
+      confidence: MEDIUM
+  - id: local.python.weak-hash-sha1
+    languages: [python]
+    severity: WARNING
+    message: "Hachage faible SHA-1 : utiliser SHA-256 ou une fonction de d\u00e9rivation adapt\u00e9e."
+    pattern-either:
+      - pattern: hashlib.sha1(...)
+      - pattern: hashlib.new("sha1", ...)
+      - pattern: hashlib.new('sha1', ...)
+    metadata:
+      category: security
+      cwe: "CWE-327: Use of a Broken or Risky Cryptographic Algorithm"
+      shortDescription: "Hachage faible SHA-1"
+      confidence: MEDIUM
+  - id: local.python.requests-tls-verify-false
+    languages: [python]
+    severity: ERROR
+    message: "V\u00e9rification TLS d\u00e9sactiv\u00e9e (verify=False)."
+    pattern: $SESSION.$METHOD(..., verify=False, ...)
+    metadata:
+      category: security
+      cwe: "CWE-295: Improper Certificate Validation"
+      shortDescription: "V\u00e9rification TLS d\u00e9sactiv\u00e9e"
+      confidence: HIGH
+  - id: local.python.ssl-unverified-context
+    languages: [python]
+    severity: ERROR
+    message: "Contexte TLS non v\u00e9rifi\u00e9 : validation des certificats d\u00e9sactiv\u00e9e."
+    pattern-either:
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: $CTX.verify_mode = ssl.CERT_NONE
+    metadata:
+      category: security
+      cwe: "CWE-295: Improper Certificate Validation"
+      shortDescription: "Contexte TLS non v\u00e9rifi\u00e9"
+      confidence: HIGH

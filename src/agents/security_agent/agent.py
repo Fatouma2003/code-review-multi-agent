@@ -2,17 +2,24 @@
 
 import json
 from collections.abc import Mapping
+from math import ceil
 
 from src.agents.security_agent.prompts import SYSTEM_PROMPT, USER_PROMPT
-from src.analyzers.security.analysis import SecurityAnalyzer
+from src.analyzers.security.analysis import DEFAULT_RECOMMENDATION, SecurityAnalyzer
 from src.analyzers.security.comparison import compare_security
 from src.analyzers.security.models import SecurityAnalysisResult
+from src.core.redaction import mask_secrets
+from src.core.schemas import RegressionStatus
 from src.services.llm_service import BaseLLM, LLMError
 
 MAX_FIELD_CHARS = 500
 MAX_SUMMARY_CHARS = 2000
 PROMPT_CONTEXT_RESERVE = 2000
+# Limite de sortie par défaut si le LLM n'en expose pas ; sinon llm.max_output_tokens s'applique.
 GEMINI_MAX_OUTPUT_TOKENS = 4000
+# Chaque constat demande une explication ET une recommandation : un lot trop grand tronquerait
+# la réponse JSON. Ce plafond borne la taille de sortie attendue par appel.
+MAX_FINDINGS_PER_BATCH = 12
 
 
 class SecurityAgentError(RuntimeError):
@@ -64,6 +71,7 @@ class SecurityAgent:
         llm: BaseLLM,
         analyzer: SecurityAnalyzer | None = None,
         max_context_chars: int = 12000,
+        explain_existing: bool = False,
     ):
         if llm is None:
             raise SecurityAgentError("Un service Gemini est obligatoire pour l'agent de sécurité.")
@@ -74,6 +82,20 @@ class SecurityAgent:
         self.llm = llm
         self.analyzer = analyzer or SecurityAnalyzer()
         self.max_context_chars = max_context_chars
+        # Par défaut, les constats préexistants (EXISTING) ne sont pas envoyés au LLM : ils ne
+        # sont pas introduits par la PR et consommeraient le budget d'appels pour rien.
+        self.explain_existing = explain_existing
+
+    @property
+    def _output_limit(self) -> int:
+        limit = getattr(self.llm, "max_output_tokens", None)
+        return limit if isinstance(limit, int) and limit > 0 else GEMINI_MAX_OUTPUT_TOKENS
+
+    def _interpretable(self, findings: list) -> list:
+        """Constats transmis au LLM (tous, ou seulement ceux qui ne sont pas préexistants)."""
+        if self.explain_existing:
+            return list(findings)
+        return [item for item in findings if item.status != RegressionStatus.EXISTING]
 
     @staticmethod
     def _truncate(value, limit=MAX_FIELD_CHARS) -> str:
@@ -91,11 +113,11 @@ class SecurityAgent:
             "status": str(finding.status),
             "severity": str(finding.severity),
             "category": self._truncate(finding.category),
-            "title": self._truncate(finding.title),
+            "title": self._truncate(mask_secrets(finding.title)),
             "file": self._truncate(finding.file),
             "line": finding.line,
-            "description": self._truncate(finding.description),
-            "evidence": self._truncate(finding.evidence),
+            "description": self._truncate(mask_secrets(finding.description)),
+            "evidence": self._truncate(mask_secrets(finding.evidence)),
             "tool": self._truncate(finding.tool),
         }
 
@@ -113,7 +135,9 @@ class SecurityAgent:
             if item_size > max_chars:
                 raise SecurityAgentError(f"Le constat {finding.id} dépasse la limite de contexte.")
 
-            if current_batch and current_size + item_size > max_chars:
+            if current_batch and (
+                current_size + item_size > max_chars or len(current_batch) >= MAX_FINDINGS_PER_BATCH
+            ):
                 batches.append(current_batch)
                 current_batch = []
                 current_size = 2
@@ -138,6 +162,21 @@ class SecurityAgent:
             and set(data["recommendations"].keys()) == expected_ids
         )
 
+    def _prompt_for(
+        self, batch: list, summary: str, previous_summaries: list[str], batch_role: str
+    ) -> str:
+        findings_json = json.dumps(
+            [self._finding_to_dict(item) for item in batch],
+            ensure_ascii=False,
+            indent=2,
+        )
+        return USER_PROMPT.format(
+            summary=self._truncate(mask_secrets(summary), MAX_SUMMARY_CHARS),
+            findings_json=findings_json,
+            previous_summaries=json.dumps(previous_summaries, ensure_ascii=False),
+            batch_role=batch_role,
+        )
+
     def _call_gemini(
         self,
         batch: list,
@@ -145,31 +184,25 @@ class SecurityAgent:
         previous_summaries: list[str],
         batch_role: str,
     ) -> dict:
-        findings_json = json.dumps(
-            [self._finding_to_dict(item) for item in batch],
-            ensure_ascii=False,
-            indent=2,
-        )
-
-        prompt = USER_PROMPT.format(
-            summary=self._truncate(summary, MAX_SUMMARY_CHARS),
-            findings_json=findings_json,
-            previous_summaries=json.dumps(previous_summaries, ensure_ascii=False),
-            batch_role=batch_role,
-        )
-
+        prompt = self._prompt_for(batch, summary, previous_summaries, batch_role)
         try:
+            if hasattr(self.llm, "ensure_prompt_fits"):
+                self.llm.ensure_prompt_fits(SYSTEM_PROMPT, prompt)
             raw = self.llm.complete(
                 SYSTEM_PROMPT,
                 prompt,
-                max_tokens=GEMINI_MAX_OUTPUT_TOKENS,
+                max_tokens=self._output_limit,
             )
         except LLMError as exc:
             raise SecurityAgentError(f"Échec de l'interprétation Gemini : {exc}") from exc
 
         return _parse_answer(raw)
 
-    def _interpret(self, result: SecurityAnalysisResult) -> None:
+    def _interpret(
+        self,
+        result: SecurityAnalysisResult,
+        planned_batches: list[list] | None = None,
+    ) -> None:
         """Interprète tous les constats et applique les résultats validés."""
         findings = result.findings
 
@@ -177,7 +210,9 @@ class SecurityAgent:
         if len(ids) != len(set(ids)):
             raise SecurityAgentError("Des identifiants de constats sont dupliqués.")
 
-        batches = self._build_batches(findings)
+        targets = self._interpretable(findings)
+        skipped_existing = len(findings) - len(targets)
+        batches = planned_batches if planned_batches is not None else self._build_batches(targets)
 
         # Vérification du budget avant de commencer les appels.
         available_calls = self.llm.max_calls - self.llm.calls
@@ -191,7 +226,14 @@ class SecurityAgent:
         for index, batch in enumerate(batches):
             is_last = index == len(batches) - 1
 
-            if not batch:
+            if not batch and skipped_existing:
+                batch_role = (
+                    "Dernier et unique lot : aucun constat nouveau, modifié ou corrigé à "
+                    f"interpréter ; {skipped_existing} constat(s) préexistant(s) ne sont pas "
+                    "transmis (voir le résumé déterministe). N'affirme pas qu'aucune alerte "
+                    "n'existe."
+                )
+            elif not batch:
                 batch_role = "Dernier et unique lot : aucun constat de sécurité."
             elif is_last:
                 batch_role = "Dernier lot : produire la synthèse globale de l'analyse."
@@ -227,7 +269,7 @@ class SecurityAgent:
                         correction_prompt
                         + "\n\nRéponse précédente :\n"
                         + json.dumps(data, ensure_ascii=False),
-                        max_tokens=GEMINI_MAX_OUTPUT_TOKENS,
+                        max_tokens=self._output_limit,
                         conditional=True,
                     )
                 except LLMError as exc:
@@ -245,7 +287,7 @@ class SecurityAgent:
             previous_summaries.append(data["overall"])
 
         # Validation finale avant toute modification des constats.
-        all_expected_ids = set(ids)
+        all_expected_ids = {finding.id for finding in targets}
 
         if set(explanations) != all_expected_ids:
             raise SecurityAgentError("Couverture finale incorrecte des explications.")
@@ -254,9 +296,21 @@ class SecurityAgent:
             raise SecurityAgentError("Couverture finale incorrecte des recommandations.")
 
         # Application uniquement après validation complète de tous les lots.
-        for finding in findings:
+        for finding in targets:
             finding.explanation = explanations[finding.id]
-            finding.recommendation = recommendations[finding.id]
+            suggested = recommendations[finding.id]
+            if finding.recommendation and finding.recommendation != DEFAULT_RECOMMENDATION:
+                # Correctif fourni par la règle Semgrep : on le conserve (donnée déterministe) et
+                # on ajoute la recommandation contextuelle du LLM à l'explication.
+                finding.explanation = f"{finding.explanation}\n\nRecommandation contextuelle : {suggested}"  # noqa: E501
+            else:
+                finding.recommendation = suggested
+
+        if skipped_existing:
+            result.summary = (
+                f"{result.summary} {skipped_existing} constat(s) préexistant(s) non transmis "
+                "au LLM."
+            )
 
         if previous_summaries:
             result.summary = f"{result.summary}\n\nAnalyse Gemini : {previous_summaries[-1]}"
@@ -267,7 +321,7 @@ class SecurityAgent:
         head_files: Mapping[str, str],
         changed_files: set[str] | None = None,
     ) -> SecurityAnalysisResult:
-        """Ex?cute uniquement l'analyse d?terministe de s?curit?."""
+        """Exécute uniquement l'analyse déterministe de sécurité."""
         return compare_security(
             base_files=base_files,
             head_files=head_files,
@@ -275,14 +329,58 @@ class SecurityAgent:
             changed_files=changed_files,
         )
 
-    def required_calls(self, result: SecurityAnalysisResult) -> int:
-        """Nombre d?appels initiaux n?cessaires, un par lot."""
-        batches = self._build_batches(result.findings)
-        return len(batches)
+    def plan_interpretation(self, result: SecurityAnalysisResult) -> list[list]:
+        """Prépare les lots localement, sans appel réseau ni exception de budget."""
+        batches = self._build_batches(self._interpretable(result.findings))
+        return self._split_for_tokens(batches, result.summary)
 
-    def interpret(self, result: SecurityAnalysisResult) -> SecurityAnalysisResult:
-        """Exige l'interpr?tation Gemini compl?te."""
-        self._interpret(result)
+    def required_calls(self, result_or_batches) -> int:
+        """Nombre d'appels initiaux nécessaires, sans appel réseau."""
+        if isinstance(result_or_batches, (list, tuple)):
+            return len(result_or_batches)
+        return len(self.plan_interpretation(result_or_batches))
+
+    def _split_for_tokens(self, batches: list[list], summary: str) -> list[list]:
+        """Découpage adaptatif selon la limite estimée de tokens d'entrée."""
+        if not batches:
+            return [[]]
+        limit = getattr(self.llm, "max_input_tokens", None)
+        if not isinstance(limit, int) or limit <= 0:
+            return batches
+        pending = list(batches)
+        ready: list[list] = []
+        guard = 0
+        max_guard = sum(len(b) for b in batches) * 3 + max(4, len(batches) * 2)
+        while pending:
+            guard += 1
+            if guard > max_guard:
+                raise SecurityAgentError("Subdivision des lots anormale : arrêt de sécurité.")
+            batch = pending.pop(0)
+            prompt = self._prompt_for(batch, summary, [], "Lot de contrôle de taille.")
+            if hasattr(self.llm, "count_tokens"):
+                estimated = self.llm.count_tokens(SYSTEM_PROMPT, prompt)
+            else:
+                estimated = ceil(len(prompt) / 3)
+            safe = ceil(estimated * 1.10)
+            if safe <= limit:
+                ready.append(batch)
+                continue
+            if len(batch) <= 1:
+                finding = batch[0].id if batch else "aucun constat"
+                raise SecurityAgentError(
+                    "Le prompt dépasse la limite de tokens même avec un seul constat "
+                    f"({finding})."
+                )
+            middle = len(batch) // 2
+            pending.insert(0, batch[middle:])
+            pending.insert(0, batch[:middle])
+        return ready
+
+    def interpret(
+        self, result: SecurityAnalysisResult, planned_batches: list[list] | None = None
+    ) -> SecurityAnalysisResult:
+        """Exige l'interprétation Gemini complète."""
+        self._interpret(result, planned_batches=planned_batches)
         return result
 
     def run(

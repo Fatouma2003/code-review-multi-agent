@@ -53,6 +53,9 @@ class Finding(BaseModel):
     recommendation: str = ""
     confidence: Confidence | None = None
     explanation: str | None = None  # explication rédigée par le LLM (distincte du constat)
+    # Empreinte stable, indépendante des numéros de ligne, utilisée pour apparier un constat de
+    # BASE avec son équivalent de HEAD (voir src/core/matching.py). Format : « groupe@@détail ».
+    fingerprint: str | None = None
 
     @property
     def introduced_by_pr(self) -> bool:

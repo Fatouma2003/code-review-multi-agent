@@ -338,3 +338,26 @@ def test_failure_on_later_batch_does_not_apply_partial_results():
     # Même si le premier lot a été traité, aucun résultat n'est appliqué.
     assert all(finding.explanation is None for finding in findings)
     assert result.summary == original_summary
+
+
+def test_max_tokens_truncation_is_controlled_and_applies_no_partial_result():
+    from src.services.llm_service import LLMError
+
+    class TruncatedLLM(TokenAwareFakeLLM):
+        def _complete(self, system, prompt, max_tokens):
+            raise LLMError(
+                "La réponse Gemini a été tronquée : la limite de tokens de sortie a été atteinte."
+            )
+
+    llm = TruncatedLLM(max_calls=3)
+    agent = TechnicalDebtAgent(llm)
+    findings = [make_finding("TD-MAX")]
+    result = make_result(findings)
+    original_summary = result.summary
+
+    with pytest.raises(TechnicalDebtAgentError, match="échouée"):
+        agent._explain(result)
+
+    assert findings[0].explanation is None
+    assert result.summary == original_summary
+    assert llm.calls == 1

@@ -1,11 +1,9 @@
 import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from src.services.github_service import GitHubService, GitHubServiceError
 from src.language_engine.detector import LanguageDetector
+from src.services.github_service import GitHubService, GitHubServiceError
 
 
 def make_service():
@@ -124,7 +122,7 @@ def test_repository_cache_create_reuse_and_clone(tmp_path):
     assert git_command(cache, "rev-parse", "--is-bare-repository").stdout.strip() == "true"
     assert git_command(cache, "remote", "get-url", "origin").stdout.strip() == str(remote)
 
-    # V?rifier la r?utilisation du cache existant.
+    # Vérifier la r?utilisation du cache existant.
     second_cache = service._prepare_repository_cache(
         owner="owner",
         repository="repo",
@@ -135,7 +133,7 @@ def test_repository_cache_create_reuse_and_clone(tmp_path):
     )
     assert second_cache == cache
 
-    # V?rifier que le workspace est un clone ind?pendant.
+    # Vérifier que le workspace est un clone indépendant.
     workspace = service._clone_from_repository_cache(
         cache_path=cache,
         owner="owner",
@@ -336,7 +334,7 @@ def test_changed_files_are_included_in_real_git_snapshots(tmp_path):
     assert "2.0.0" in head_files["package.json"]
     assert "package.json" in head_snapshot["project_config_files"]
 
-    # Documentation modifi?e : r?cup?r?e malgr? son classement ignored.
+    # Documentation modifi?e : récupérée malgr? son classement ignored.
     assert "README.md" in base_files
     assert "README.md" in head_files
     assert "Initial documentation" in base_files["README.md"]
@@ -356,7 +354,7 @@ def test_changed_files_are_included_in_real_git_snapshots(tmp_path):
     assert "src/new.js" not in base_files
     assert "src/new.js" in head_files
 
-    # Langage connu mais non pris en charge : contenu conserv?.
+    # Langage connu mais non pris en charge : contenu conservé.
     assert "src/mobile.kt" in base_files
     assert "src/mobile.kt" in head_files
     assert "src/mobile.kt" in head_snapshot["unsupported_files"]
@@ -368,3 +366,107 @@ def test_changed_files_are_included_in_real_git_snapshots(tmp_path):
     # Les fichiers source restent class?s par langage.
     assert "src/app.py" in head_snapshot["files_by_language"]["python"]
     assert "src/added.py" in head_snapshot["files_by_language"]["python"]
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, payload=None, headers=None):
+        self.status_code = status_code
+        self._payload = payload
+        self.headers = headers or {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
+    def json(self):
+        return self._payload
+
+
+def make_http_service(max_attempts=3, timeout=10):
+    service = GitHubService.__new__(GitHubService)
+    service.timeout = timeout
+    service.github_retry_attempts = max_attempts
+    service.github_retry_backoff_seconds = 0
+    service.session = SimpleNamespace(get=None)
+    return service
+
+
+def test_http_get_retries_429_and_respects_retry_after(monkeypatch):
+    service = make_http_service()
+    responses = [
+        FakeResponse(429, headers={"Retry-After": "1"}),
+        FakeResponse(200, payload={"ok": True}),
+    ]
+    sleeps = []
+
+    def fake_get(url, params=None, timeout=None):
+        return responses.pop(0)
+
+    service.session = SimpleNamespace(get=fake_get)
+    monkeypatch.setattr("src.services.github_service.time.sleep", lambda s: sleeps.append(s))
+    assert service._get("/repos/a/b/pulls/1") == {"ok": True}
+    assert sleeps == [1.0]
+
+
+def test_http_get_retries_5xx_then_succeeds(monkeypatch):
+    service = make_http_service()
+    responses = [FakeResponse(502), FakeResponse(503), FakeResponse(200, payload=[1])]
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        return responses.pop(0)
+
+    service.session = SimpleNamespace(get=fake_get)
+    monkeypatch.setattr("src.services.github_service.time.sleep", lambda s: None)
+    assert service._get("/x") == [1]
+    assert calls["n"] == 3
+
+
+def test_http_get_does_not_retry_401(monkeypatch):
+    service = make_http_service()
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        return FakeResponse(401)
+
+    service.session = SimpleNamespace(get=fake_get)
+    with pytest.raises(GitHubServiceError, match="Token GitHub invalide"):
+        service._get("/x")
+    assert calls["n"] == 1
+
+
+def test_http_get_respects_rate_limit_reset_when_reasonable(monkeypatch):
+    import time as time_module
+
+    service = make_http_service(timeout=30)
+    reset = int(time_module.time() + 2)
+    responses = [
+        FakeResponse(403, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset)}),
+        FakeResponse(200, payload={"ok": 1}),
+    ]
+    sleeps = []
+    service.session = SimpleNamespace(get=lambda url, params=None, timeout=None: responses.pop(0))
+    monkeypatch.setattr("src.services.github_service.time.sleep", lambda s: sleeps.append(s))
+    assert service._get("/x") == {"ok": 1}
+    assert sleeps and sleeps[0] <= 30
+
+
+def test_http_get_retries_network_error_then_raises(monkeypatch):
+    import requests
+
+    service = make_http_service(max_attempts=2)
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        raise requests.ConnectionError("boom")
+
+    service.session = SimpleNamespace(get=fake_get)
+    monkeypatch.setattr("src.services.github_service.time.sleep", lambda s: None)
+    with pytest.raises(GitHubServiceError, match="Impossible de contacter GitHub"):
+        service._get("/x")
+    assert calls["n"] == 2

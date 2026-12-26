@@ -1,0 +1,9 @@
+30 échantillon(s) chargé(s) ; agents : technical_debt, security
+Rapports : 
+- json: reports\eval\codereviewer_cls\results.json 
+- markdown: reports\eval\codereviewer_cls\summary.md 
+- matches: reports\eval\codereviewer_cls\matches.csv
+Évalués : 30 | exclus erreurs agents : 0 | labels manquants : 0 | exclusions : aucune
+F1=0.5 MCC=0.2182178902359924 précision=0.6666666666666666 rappel=0.4 balanced_accuracy=0.6000000000000001
+Ablation sans technical_debt : F1=None MCC=None (durée 337.505 s)
+Ablation sans security : F1=0.5 MCC=0.2182178902359924 (durée 1.673 s)

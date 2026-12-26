@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Historique des exécutions{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Historique des exécutions</h1>
+  <p class="muted">
+    Rapports d'évaluation persistés (lus sans recalcul) et revues de Pull Request enregistrées.
+  </p>
+  <p><a href="{{ url_for('benchmarks') }}">Retour à la synthèse</a></p>
+</section>
+
+<section class="card">
+  <h2>Rapports d'évaluation persistés ({{ entries|length }})</h2>
+  {% if entries %}
+  <div class="table-wrap">
+    <table class="jobs">
+      <thead>
+        <tr>
+          <th>Rapport</th><th>Tâche</th><th>Généré le</th><th>Enregistrements</th>
+          <th>Statut</th><th>Erreur</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in entries %}
+        <tr>
+          <td>
+            {% if entry.status == "ok" %}
+            <a href="{{ url_for('benchmark_report', task=entry.task, report_id=entry.report_id) }}">{{ entry.report_id }}</a>
+            {% else %}{{ entry.report_id }}{% endif %}
+          </td>
+          <td>{{ entry.task }}</td><td>{{ entry.generated_at }}</td>
+          <td>{{ entry.records if entry.records is not none else "—" }}</td>
+          <td><span class="badge status-{{ 'done' if entry.status == 'ok' else 'error' }}">{{ entry.status }}</span></td>
+          <td>{{ entry.error or "—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="notice">Aucun rapport d'évaluation persisté trouvé dans le dossier autorisé.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Revues de Pull Request ({{ review_jobs|length }})</h2>
+  {% if review_jobs %}
+  <div class="table-wrap">
+    <table class="jobs">
+      <thead>
+        <tr>
+          <th>Identifiant</th><th>Pull Request</th><th>Statut</th><th>Créée le</th>
+          <th>Fin</th><th>Appels LLM</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for job in review_jobs %}
+        <tr>
+          <td><a href="{{ url_for('review_detail', job_id=job.id) }}">{{ job.id }}</a></td>
+          <td class="break">{{ job.pr_url }}</td>
+          <td><span class="badge status-{{ job.status }}">{{ job.status }}</span></td>
+          <td>{{ job.created_at }}</td><td>{{ job.finished_at }}</td>
+          <td>{{ job.llm_calls if job.llm_calls is not none else "—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="notice">Aucune revue enregistrée.</p>
+  {% endif %}
+</section>
+{% endblock %}

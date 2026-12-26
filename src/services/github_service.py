@@ -12,6 +12,8 @@ import subprocess
 import time
 import uuid
 from collections.abc import Iterable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -32,18 +34,52 @@ class GitHubServiceError(RuntimeError):
     """Erreur lors de la communication avec GitHub ou Git local."""
 
 
+def _retry_after_seconds(value: str | None) -> float | None:
+    """Convertit un en-tête Retry-After (secondes ou date HTTP) en délai positif."""
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value.strip()))
+    except (TypeError, ValueError):
+        try:
+            target = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=UTC)
+        return max(0.0, (target - datetime.now(UTC)).total_seconds())
+
+
+def _rate_limit_reset_seconds(value: str | None) -> float | None:
+    """Délai avant réinitialisation du quota GitHub (X-RateLimit-Reset, epoch Unix)."""
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value) - time.time())
+    except (TypeError, ValueError):
+        return None
+
+
 class GitHubService:
     """Récupère une PR, prépare le dépôt et construit les snapshots BASE/HEAD."""
 
     def __init__(
         self,
         token: str | None = None,
-        timeout: int = REQUEST_TIMEOUT,
+        timeout: int | None = None,
         detector: LanguageDetector | None = None,
     ) -> None:
         self.settings = Settings()
         self.token = token if token is not None else self.settings.github_token
-        self.timeout = timeout
+        if timeout is None:
+            timeout = int(getattr(self.settings, "tool_timeout_seconds", REQUEST_TIMEOUT))
+        self.timeout = max(1, int(timeout))
+        self.github_retry_attempts = max(
+            1, int(getattr(self.settings, "github_retry_attempts", 3))
+        )
+        self.github_retry_backoff_seconds = max(
+            0.0, float(getattr(self.settings, "github_retry_backoff_seconds", 1.0))
+        )
         self.git_timeout_seconds = max(1, self.settings.git_timeout_seconds)
         self.git_retry_attempts = self.settings.git_retry_attempts
         self.git_retry_backoff_seconds = self.settings.git_retry_backoff_seconds
@@ -84,32 +120,70 @@ class GitHubService:
         return owner, repository, int(number)
 
     def _get(self, endpoint: str, params: dict | None = None) -> Any:
-        """Effectue une requête GET et transforme les erreurs HTTP en erreurs métier."""
+        """Requête GET avec retries contrôlés ; transforme les erreurs en erreurs métier."""
         url = f"{GITHUB_API_URL}{endpoint}"
-        try:
-            response = self.session.get(url, params=params, timeout=self.timeout)
-        except requests.RequestException as exc:
-            raise GitHubServiceError(f"Impossible de contacter GitHub : {exc}") from exc
+        attempts = max(1, int(getattr(self, "github_retry_attempts", 3)))
+        backoff = max(0.0, float(getattr(self, "github_retry_backoff_seconds", 1.0)))
+        timeout = getattr(self, "timeout", REQUEST_TIMEOUT)
 
-        if response.status_code == 401:
-            raise GitHubServiceError("Token GitHub invalide ou expiré.")
-        if response.status_code == 403:
-            remaining = response.headers.get("X-RateLimit-Remaining")
-            if remaining == "0":
-                message = "Limite de requêtes GitHub atteinte."
-            else:
-                message = "Accès refusé par GitHub."
-            raise GitHubServiceError(message)
-        if response.status_code == 404:
-            raise GitHubServiceError("Dépôt ou Pull Request introuvable ou inaccessible.")
+        for attempt in range(attempts):
+            last_attempt = attempt + 1 >= attempts
+            try:
+                response = self.session.get(url, params=params, timeout=timeout)
+            except requests.RequestException as exc:
+                if not last_attempt:
+                    time.sleep(min(backoff * (2**attempt), max(float(timeout), 1.0)))
+                    continue
+                raise GitHubServiceError(f"Impossible de contacter GitHub : {exc}") from exc
 
-        try:
-            response.raise_for_status()
-            return response.json()
-        except requests.HTTPError as exc:
-            raise GitHubServiceError(f"Erreur API GitHub : HTTP {response.status_code}") from exc
-        except ValueError as exc:
-            raise GitHubServiceError("GitHub a retourné une réponse JSON invalide.") from exc
+            status = response.status_code
+            headers = getattr(response, "headers", {}) or {}
+
+            if status == 401:
+                raise GitHubServiceError("Token GitHub invalide ou expiré.")
+            if status == 404:
+                raise GitHubServiceError("Dépôt ou Pull Request introuvable ou inaccessible.")
+
+            if status == 403:
+                remaining = headers.get("X-RateLimit-Remaining")
+                if remaining == "0":
+                    wait = _rate_limit_reset_seconds(headers.get("X-RateLimit-Reset"))
+                    if not last_attempt and wait is not None and wait <= max(float(timeout), 1.0):
+                        if wait > 0:
+                            time.sleep(wait + 0.05)
+                        continue
+                    raise GitHubServiceError("Limite de requêtes GitHub atteinte.")
+                raise GitHubServiceError("Accès refusé par GitHub.")
+
+            if status == 429 or 500 <= status <= 599:
+                wait = _retry_after_seconds(headers.get("Retry-After"))
+                if status == 429 and wait is None:
+                    wait = _rate_limit_reset_seconds(headers.get("X-RateLimit-Reset"))
+                if wait is None:
+                    wait = backoff * (2**attempt)
+                wait = min(max(wait, 0.0), max(float(timeout), 1.0))
+                if not last_attempt:
+                    if wait > 0:
+                        time.sleep(wait)
+                    continue
+                if status == 429:
+                    raise GitHubServiceError(
+                        "Limite de requêtes GitHub atteinte après "
+                        f"{attempts} tentative(s) (HTTP 429)."
+                    )
+                raise GitHubServiceError(
+                    f"Erreur API GitHub : HTTP {status} après {attempts} tentative(s)."
+                )
+
+            try:
+                response.raise_for_status()
+                return response.json()
+            except requests.HTTPError as exc:
+                raise GitHubServiceError(f"Erreur API GitHub : HTTP {status}") from exc
+            except ValueError as exc:
+                raise GitHubServiceError("GitHub a retourné une réponse JSON invalide.") from exc
+
+        raise GitHubServiceError("Impossible de contacter GitHub après plusieurs tentatives.")
 
     @staticmethod
     def _validate_repository_coordinates(
@@ -214,7 +288,7 @@ class GitHubService:
 
     @staticmethod
     def _is_transient_git_error(message: str) -> bool:
-        """Reconna?t les erreurs r?seau temporaires."""
+        """Reconnaît les erreurs réseau temporaires."""
         markers = (
             "connection reset", "connection timed out", "connection refused",
             "remote end hung up", "early eof", "unexpected disconnect",
@@ -228,7 +302,7 @@ class GitHubService:
         return any(marker in lowered for marker in markers)
 
     def _run_git_process(self, command: list[str], *, text: bool = True):
-        """Ex?cute Git avec retries sur les incidents temporaires."""
+        """Exécute Git avec retries sur les incidents temporaires."""
         for attempt in range(self.git_retry_attempts):
             try:
                 return subprocess.run(
@@ -243,7 +317,7 @@ class GitHubService:
             except subprocess.TimeoutExpired as exc:
                 if attempt + 1 >= self.git_retry_attempts:
                     raise GitHubServiceError(
-                        f"Commande Git expir?e apr?s {self.git_retry_attempts} tentative(s) "
+                        f"Commande Git expirée après {self.git_retry_attempts} tentative(s) "
                         f"(timeout : {self.git_timeout_seconds}s)."
                     ) from exc
                 time.sleep(self.git_retry_backoff_seconds * (2 ** attempt))
@@ -261,17 +335,17 @@ class GitHubService:
                     time.sleep(self.git_retry_backoff_seconds * (2 ** attempt))
                     continue
                 raise GitHubServiceError(
-                    f"?chec de la commande Git : {error or 'Erreur Git inconnue.'}"
+                    f"Échec de la commande Git : {error or 'Erreur Git inconnue.'}"
                 ) from exc
             except FileNotFoundError as exc:
                 raise GitHubServiceError(
-                    "Git n'est pas install? ou n'est pas accessible dans le PATH."
+                    "Git n'est pas installé ou n'est pas accessible dans le PATH."
                 ) from exc
 
-        raise GitHubServiceError("La commande Git a ?chou? apr?s plusieurs tentatives.")
+        raise GitHubServiceError("La commande Git a échoué après plusieurs tentatives.")
 
     def _run_git_bytes(self, repository_path: Path, *args: str) -> bytes:
-        """Ex?cute Git et retourne stdout en bytes."""
+        """Exécute Git et retourne stdout en bytes."""
         command = ["git", "-C", str(repository_path), *args]
         return self._run_git_process(command, text=False).stdout
     def _run_git(self, repository_path: Path, *args: str) -> str:
@@ -280,7 +354,7 @@ class GitHubService:
         return output.decode("utf-8", errors="replace").strip()
 
     def _repository_clone_url(self, owner: str, repository: str) -> str:
-        """Construit l'URL distante du d?p?t GitHub."""
+        """Construit l'URL distante du dépôt GitHub."""
         return f"https://github.com/{owner}/{repository}.git"
 
     def _prepare_repository_cache(
@@ -292,7 +366,7 @@ class GitHubService:
         head_sha: str,
         base_branch: str | None = None,
     ) -> Path:
-        """Pr?pare un cache bare v?rifi? et conserve les commits de la PR."""
+        """Prépare un cache bare vérifié et conserve les commits de la PR."""
         self._validate_repository_coordinates(owner, repository, number)
         if not SHA_PATTERN.fullmatch(base_sha) or not SHA_PATTERN.fullmatch(head_sha):
             raise ValueError("SHA BASE ou HEAD invalide.")
@@ -310,13 +384,13 @@ class GitHubService:
                 "git", "-C", str(cache_path), "remote", "add", "origin", clone_url
             ])
         else:
-            # Ne jamais r?initialiser ni supprimer un cache existant inconnu.
+            # Ne jamais réinitialiser ni supprimer un cache existant inconnu.
             is_bare = self._run_git_process([
                 "git", "-C", str(cache_path), "rev-parse", "--is-bare-repository"
             ]).stdout.strip()
             if is_bare != "true":
                 raise GitHubServiceError(
-                    f"Cache existant invalide, conserv? pour inspection : {cache_path}"
+                    f"Cache existant invalide, conservé pour inspection : {cache_path}"
                 )
 
             try:
@@ -325,16 +399,16 @@ class GitHubService:
                 ]).stdout.strip()
             except GitHubServiceError as exc:
                 raise GitHubServiceError(
-                    f"Cache sans remote origin, conserv? : {cache_path}"
+                    f"Cache sans remote origin, conservé : {cache_path}"
                 ) from exc
 
             if cached_url.rstrip("/") != clone_url.rstrip("/"):
                 raise GitHubServiceError(
-                    f"Le cache pointe vers un autre d?p?t : {cached_url}. "
-                    "Cache conserv?."
+                    f"Le cache pointe vers un autre dépôt : {cached_url}. "
+                    "Cache conservé."
                 )
 
-        # R?cup?ration BASE, avec fallback sur la branche de base.
+        # Récupération BASE, avec fallback sur la branche de base.
         try:
             self._run_git_process([
                 "git", "-C", str(cache_path), "fetch", "--no-tags", "origin", base_sha
@@ -353,14 +427,14 @@ class GitHubService:
         ]).stdout.strip()
 
         if resolved_base.lower() != base_sha.lower():
-            raise GitHubServiceError("Le SHA BASE du cache ne correspond pas au SHA demand?.")
+            raise GitHubServiceError("Le SHA BASE du cache ne correspond pas au SHA demandé.")
 
         self._run_git_process([
             "git", "-C", str(cache_path), "update-ref",
             f"refs/heads/cache-base-{base_sha}", resolved_base,
         ])
 
-        # R?cup?ration HEAD depuis la r?f?rence officielle de la PR.
+        # Récupération HEAD depuis la référence officielle de la PR.
         try:
             self._run_git_process([
                 "git", "-C", str(cache_path), "fetch", "--no-tags",
@@ -377,7 +451,7 @@ class GitHubService:
         ]).stdout.strip()
 
         if resolved_head.lower() != head_sha.lower():
-            raise GitHubServiceError("Le SHA HEAD du cache ne correspond pas au SHA demand?.")
+            raise GitHubServiceError("Le SHA HEAD du cache ne correspond pas au SHA demandé.")
 
         self._run_git_process([
             "git", "-C", str(cache_path), "update-ref",
@@ -394,7 +468,7 @@ class GitHubService:
         base_sha: str,
         workspace_name: str | None = None,
     ) -> Path:
-        """Cr?e un workspace ind?pendant depuis le cache local."""
+        """Crée un workspace indépendant depuis le cache local."""
         if workspace_name is not None and not WORKSPACE_PATTERN.fullmatch(workspace_name):
             raise ValueError("Nom de l'espace de travail invalide.")
 
@@ -404,9 +478,9 @@ class GitHubService:
         target = (root / name).resolve()
 
         if target.parent != root:
-            raise GitHubServiceError("Chemin d'espace de travail non autoris?.")
+            raise GitHubServiceError("Chemin d'espace de travail non autorisé.")
         if target.exists():
-            raise GitHubServiceError(f"L'espace de travail existe d?j? : {target}")
+            raise GitHubServiceError(f"L'espace de travail existe déjà : {target}")
 
         try:
             self._run_git_process([
@@ -420,7 +494,7 @@ class GitHubService:
                 self._repository_clone_url(owner, repository),
             ])
         except Exception:
-            # Seul le workspace cr?? par cette op?ration est nettoy?.
+            # Seul le workspace créé par cette opération est nettoyé.
             shutil.rmtree(target, ignore_errors=True)
             raise
 
@@ -492,9 +566,9 @@ class GitHubService:
         head_sha: str,
         base_branch: str | None = None,
     ) -> dict[str, str]:
-        """V?rifie les commits BASE/HEAD et ne t?l?charge que ceux qui manquent."""
+        """Vérifie les commits BASE/HEAD et ne télécharge que ceux qui manquent."""
         if number < 1:
-            raise ValueError("Le num?ro de PR doit ?tre positif.")
+            raise ValueError("Le numéro de PR doit être positif.")
         if not SHA_PATTERN.fullmatch(base_sha):
             raise ValueError("SHA BASE invalide.")
         if not SHA_PATTERN.fullmatch(head_sha):
@@ -502,7 +576,7 @@ class GitHubService:
 
         repository_path = Path(repository_path).resolve()
         if not (repository_path / ".git").exists():
-            raise GitHubServiceError(f"Le chemin ne contient pas un d?p?t Git : {repository_path}")
+            raise GitHubServiceError(f"Le chemin ne contient pas un dépôt Git : {repository_path}")
 
         try:
             self._run_git(repository_path, "cat-file", "-e", f"{base_sha}^{{commit}}")
@@ -521,7 +595,7 @@ class GitHubService:
             repository_path, "rev-parse", "--verify", f"{base_sha}^{{commit}}"
         )
         if resolved_base.lower() != base_sha.lower():
-            raise GitHubServiceError("Le commit BASE r?cup?r? ne correspond pas au SHA demand?.")
+            raise GitHubServiceError("Le commit BASE récupéré ne correspond pas au SHA demandé.")
 
         try:
             self._run_git(repository_path, "cat-file", "-e", f"{head_sha}^{{commit}}")
@@ -538,7 +612,7 @@ class GitHubService:
             repository_path, "rev-parse", "--verify", f"{head_sha}^{{commit}}"
         )
         if resolved_head.lower() != head_sha.lower():
-            raise GitHubServiceError("Le commit HEAD r?cup?r? ne correspond pas au SHA demand?.")
+            raise GitHubServiceError("Le commit HEAD récupéré ne correspond pas au SHA demandé.")
 
         return {"base_sha": resolved_base, "head_sha": resolved_head}
     def get_commit_files(

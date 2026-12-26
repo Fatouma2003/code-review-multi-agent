@@ -10,6 +10,8 @@ from src.analyzers.security.models import (
     SecurityRules,
 )
 from src.analyzers.security.semgrep_runner import SemgrepRunner
+from src.core.matching import make_fingerprint, text_digest
+from src.core.redaction import mask_secrets
 from src.core.schemas import (
     Confidence,
     Finding,
@@ -37,6 +39,9 @@ LANGUAGE_BY_EXTENSION = {
     ".rb": "ruby",
     ".rs": "rust",
 }
+
+
+DEFAULT_RECOMMENDATION = "Examiner le constat et appliquer une correction adaptée."
 
 
 def detect_language(file_path: str) -> str | None:
@@ -73,6 +78,9 @@ def map_category(check_id: str, metadata: dict) -> str:
     if any(word in text for word in ("secret", "credential", "password", "token")):
         return "exposed_secret"
 
+    if any(word in text for word in ("deserial", "pickle", "marshal", "dill", "yaml")):
+        return "deserialization"
+
     if any(word in text for word in ("injection", "sql", "command", "shell")):
         return "injection"
 
@@ -91,6 +99,7 @@ def map_category(check_id: str, metadata: dict) -> str:
 def convert_semgrep_finding(
     item: dict,
     source: str | None = None,
+    escalate_secrets: bool = True,
 ) -> Finding | None:
     """Convertit une alerte Semgrep en constat commun Finding."""
 
@@ -160,8 +169,23 @@ def convert_semgrep_finding(
     recommendation = (
         fix.strip()
         if isinstance(fix, str) and fix.strip() and fix.strip().lower() not in {"false", "none"}
-        else "Examiner le constat et appliquer une correction adaptée."
+        else DEFAULT_RECOMMENDATION
     )
+
+    category = map_category(check_id, metadata)
+    severity = map_severity(extra.get("severity"))
+    confidence_level = str(metadata.get("confidence", "")).upper()
+    if (
+        escalate_secrets
+        and category == "exposed_secret"
+        and severity == Severity.HIGH
+        and confidence_level == "HIGH"
+    ):
+        severity = Severity.CRITICAL
+
+    # L'empreinte est calculée sur la preuve brute (stabilité BASE/HEAD), puis le contenu
+    # exposé est masqué pour ne jamais persister ni transmettre un secret en clair.
+    fingerprint = make_fingerprint(f"SEC|{check_id}|{path}", text_digest(evidence))
 
     return Finding(
         id=make_finding_id(
@@ -176,15 +200,17 @@ def convert_semgrep_finding(
         file=path.replace("\\", "/"),
         line=line,
         end_line=end_line,
-        category=map_category(check_id, metadata),
-        severity=map_severity(extra.get("severity")),
+        category=category,
+        severity=severity,
         title=short_description[:200],
-        description=message[:2000],
-        evidence=evidence,
+        description=mask_secrets(message)[:2000],
+        evidence=mask_secrets(evidence),
         tool="Semgrep",
         status=RegressionStatus.UNKNOWN,
-        recommendation=recommendation[:1000],
+        recommendation=mask_secrets(recommendation)[:1000],
         confidence=Confidence.CONFIRMED,
+        # Empreinte indépendante de la ligne : règle + fichier + contenu normalisé du code visé.
+        fingerprint=fingerprint,
     )
 
 
@@ -219,11 +245,19 @@ class SecurityAnalyzer:
             finding = convert_semgrep_finding(
                 item,
                 source=source,
+                escalate_secrets=self.rules.escalate_secrets_to_critical,
             )
 
             if finding is not None:
                 findings.append(finding)
 
+        # Semgrep peut retourner deux fois la même alerte (packs qui se recouvrent).
+        unique: dict[str, Finding] = {}
+        for finding in findings:
+            unique.setdefault(finding.id, finding)
+        findings = list(unique.values())
+
+        truncated = max(0, len(findings) - self.rules.max_findings)
         findings = findings[: self.rules.max_findings]
 
         languages = sorted(
@@ -249,13 +283,12 @@ class SecurityAnalyzer:
             for error in errors
         ]
 
-        executed_rules = []
-
-        if self.rules.include_sast:
-            executed_rules.append("p/security-audit")
-
-        if self.rules.include_secrets:
-            executed_rules.append("p/secrets")
+        executed_rules = self.rules.configured_rules()
+        if truncated:
+            analysis_errors.append(
+                f"{truncated} constat(s) de sécurité supplémentaire(s) ignoré(s) : "
+                f"limite max_findings={self.rules.max_findings} atteinte."
+            )
 
         return SecurityAnalysisResult(
             findings=findings,

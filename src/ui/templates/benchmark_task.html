@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% from "_charts.html" import render_chart, render_plain_items, status_badge %}
+{% block title %}{{ view.title }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{{ view.title }}</h1>
+  <p><a href="{{ url_for('benchmarks') }}">Retour à la synthèse</a></p>
+  {% if view.reports %}
+  <div class="report-picker">
+    <span class="muted">Rapports persistés :</span>
+    {% for item in view.reports %}
+      {% if selected_report == item.report_id %}
+      <span class="badge selected">{{ item.report_id }}</span>
+      {% else %}
+      <a class="badge" href="{{ url_for('benchmark_report', task=view.task, report_id=item.report_id) }}">{{ item.report_id }}</a>
+      {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+{% if view.status == "error" %}
+<section class="card">
+  <h2>Échec de chargement</h2>
+  <div class="error" role="alert">{{ view.error or "Rapport illisible." }}</div>
+  <p class="muted">Aucun graphique ni valeur n'est affiché pour ce rapport.</p>
+</section>
+{% elif view.status == "empty" %}
+<section class="card">
+  <h2>État vide</h2>
+  <p class="notice">
+    Aucun résultat persisté pour cette tâche. Les graphiques ne sont pas affichés comme zéro :
+    lancez le script d'évaluation correspondant puis rechargez cette page.
+  </p>
+</section>
+{% elif view.status == "ok" %}
+<section class="card">
+  <header class="card-head">
+    <h2>Rapport {{ view.selected_report }}</h2>
+    {{ status_badge("ok") }}
+  </header>
+  <dl class="meta">
+    <dt>Généré le</dt><dd>{{ view.generated_at or "—" }}</dd>
+    <dt>Enregistrements</dt><dd>{{ view.records }}</dd>
+  </dl>
+  {% if view.summary_values %}
+  <div class="value-grid">
+    {% for label, value in view.summary_values %}
+    <div class="value-item">
+      <span class="value-label">{{ label }}</span>
+      <span class="value-number">{{ value }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if view.meta_summary %}
+  <details class="meta-details">
+    <summary>Détails du rapport persisté</summary>
+    <dl class="meta">
+      {% for item in view.meta_summary %}
+      <dt>{{ item.label }}</dt><dd class="break">{{ item.value }}</dd>
+      {% endfor %}
+    </dl>
+  </details>
+  {% endif %}
+</section>
+
+{{ render_plain_items(view.plain_items) }}
+
+{% if view.definitions %}
+<section class="card">
+  <h2>Définitions et conventions</h2>
+  <dl class="meta">
+    {% for item in view.definitions %}
+    <dt>{{ item.key }}</dt><dd>{{ item.text }}</dd>
+    {% endfor %}
+  </dl>
+</section>
+{% else %}
+<section class="card">
+  <h2>Définitions et conventions</h2>
+  <p class="notice">
+    Ce rapport d'ancien schéma ne contient pas de bloc de définitions ; lecture partielle,
+    aucune définition n'est inventée.
+  </p>
+</section>
+{% endif %}
+
+<section class="charts">
+  {% for chart in view.charts %}
+    {{ render_chart(chart) }}
+  {% endfor %}
+</section>
+
+{% if view.samples %}
+<section class="card">
+  <h2>Exemples / {{ view.sample_kind }}s ({{ view.samples|length }})</h2>
+  <p class="muted">Agrégats ci-dessus, exemples individuels ci-dessous ; chaque ligne mène au détail complet.</p>
+  <div class="table-wrap">
+    <table class="jobs">
+      <thead>
+        <tr>
+          {% for key, label in view.sample_columns %}
+            {% if key != "index" %}<th>{{ label }}</th>{% endif %}
+          {% endfor %}
+          <th>Détail</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in view.samples %}
+        <tr>
+          {% for key, label in view.sample_columns %}
+            {% if key != "index" %}<td>{{ row[key] }}</td>{% endif %}
+          {% endfor %}
+          <td><a href="{{ url_for('benchmark_instance', task=view.task, report_id=view.selected_report, index=row.index) }}">{{ view.sample_kind }} {{ row.index }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% elif view.raw_samples|length == 0 %}
+<section class="card">
+  <h2>Exemples</h2>
+  <p class="notice">Aucun exemple individuel persisté dans ce rapport.</p>
+</section>
+{% endif %}
+
+{% if view.limitations %}
+<section class="card">
+  <h2>Limites documentées</h2>
+  <ul>
+    {% for item in view.limitations %}<li>{{ item }}</li>{% endfor %}
+  </ul>
+</section>
+{% else %}
+<section class="card">
+  <h2>Limites documentées</h2>
+  <p class="notice">Aucune limite explicite persistée dans ce rapport (ancien schéma).</p>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

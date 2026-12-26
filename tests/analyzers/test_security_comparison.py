@@ -1,4 +1,4 @@
-﻿"""Tests de comparaison BASE/HEAD pour l'analyse de sécurité."""
+"""Tests de comparaison BASE/HEAD pour l'analyse de sécurité."""
 
 from src.analyzers.security.comparison import compare_security
 from src.analyzers.security.models import SecurityAnalysisResult

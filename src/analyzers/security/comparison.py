@@ -1,4 +1,4 @@
-﻿"""Comparaison des constats de sécurité entre BASE et HEAD."""
+"""Comparaison des constats de sécurité entre BASE et HEAD."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 from src.analyzers.security.analysis import SecurityAnalyzer
 from src.analyzers.security.models import SecurityAnalysisResult
+from src.core.matching import pair_findings
 from src.core.schemas import Finding, RegressionStatus
 
 
@@ -17,16 +18,6 @@ def _normalize_path(path: str | None) -> str:
         normalized = normalized[2:]
 
     return normalized
-
-
-def _finding_key(finding: Finding) -> tuple[str, str, str, str]:
-    """Construit une clé stable pour identifier un constat."""
-    return (
-        finding.tool,
-        finding.category,
-        _normalize_path(finding.file),
-        finding.title,
-    )
 
 
 def compare_security(
@@ -61,8 +52,21 @@ def compare_security(
 
     # Les fichiers ajoutés sont absents de BASE.
     # Les fichiers supprimés sont absents de HEAD.
-    base_result = analyzer.analyze(base_scope)
-    head_result = analyzer.analyze(head_scope)
+    # Une panne de l'analyseur (Semgrep absent, timeout, erreur d'exécution) ne doit pas
+    # interrompre toute la revue : elle est isolée par côté et exposée dans analysis_errors.
+    run_errors: list[str] = []
+
+    def _safe_analyze(scope: Mapping[str, str], label: str) -> SecurityAnalysisResult:
+        try:
+            return analyzer.analyze(scope)
+        except Exception as exc:  # noqa: BLE001 - isolation d'un analyseur externe
+            message = f"Analyse de sécurité {label} indisponible : {exc}"
+            run_errors.append(message)
+            result = SecurityAnalysisResult(analysis_errors=[message])
+            return result
+
+    base_result = _safe_analyze(base_scope, "BASE")
+    head_result = _safe_analyze(head_scope, "HEAD")
 
     def in_scope(finding: Finding) -> bool:
         return (
@@ -79,37 +83,30 @@ def compare_security(
         finding for finding in head_result.findings if in_scope(finding)
     ]
 
-    base_map = {_finding_key(finding): finding for finding in base_findings}
-    head_map = {_finding_key(finding): finding for finding in head_findings}
-
     results: list[Finding] = []
 
-    # Constats présents dans HEAD.
-    for key, head in head_map.items():
-        previous = base_map.get(key)
-
-        if previous is None:
-            head.status = RegressionStatus.NEW
-            head.base_state = "absent"
-            head.head_state = head.evidence
-        else:
-            head.base_state = previous.evidence
-            head.head_state = head.evidence
-
-            if previous.evidence != head.evidence:
-                head.status = RegressionStatus.MODIFIED
-            else:
-                head.status = RegressionStatus.EXISTING
-
-        results.append(head)
-
-    # Constats présents dans BASE mais absents de HEAD.
-    for key, previous in base_map.items():
-        if key not in head_map:
+    # Appariement un pour un (règle + fichier + contenu du code visé), indépendant des lignes :
+    # deux occurrences d'une même règle dans un fichier restent deux constats distincts, et une
+    # occurrence ajoutée par la PR est toujours NEW, même si le fichier en contenait déjà une.
+    for pair in pair_findings(base_findings, head_findings):
+        head, previous = pair.head, pair.base
+        if head is None and previous is not None:
             previous.status = RegressionStatus.FIXED
             previous.base_state = previous.evidence
             previous.head_state = "absent"
             results.append(previous)
+        elif head is not None and previous is None:
+            head.status = RegressionStatus.NEW
+            head.base_state = "absent"
+            head.head_state = head.evidence
+            results.append(head)
+        elif head is not None and previous is not None:
+            head.base_state = previous.evidence
+            head.head_state = head.evidence
+            head.status = RegressionStatus.EXISTING if pair.exact else RegressionStatus.MODIFIED
+            results.append(head)
+
+    results.sort(key=lambda f: (_normalize_path(f.file), f.line or 0, f.id))
 
     # Nombre de chemins distincts dans le périmètre analysé.
     all_paths = {
@@ -130,6 +127,7 @@ def compare_security(
     analysis_errors = sorted(
         set(base_result.analysis_errors)
         | set(head_result.analysis_errors)
+        | set(run_errors)
     )
 
     rules_executed = sorted(

@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Revue {{ job.id }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Revue {{ job.id }}</h1>
+  <dl class="meta">
+    <dt>Pull Request</dt><dd class="break">{{ job.pr_url }}</dd>
+    <dt>Statut</dt><dd><span class="badge status-{{ job.status }}">{{ job.status }}</span></dd>
+    <dt>Progression</dt>
+    <dd><progress value="{{ job.progress }}" max="100">{{ job.progress }}%</progress> {{ job.progress }}%</dd>
+    <dt>Créée le</dt><dd>{{ job.created_at }}</dd>
+    <dt>Début</dt><dd>{{ job.started_at or "—" }}</dd>
+    <dt>Fin</dt><dd>{{ job.finished_at or "—" }}</dd>
+    <dt>Appels LLM</dt><dd>{{ job.llm_calls if job.llm_calls is not none else "—" }}</dd>
+    <dt>Agents dégradés</dt>
+    <dd>
+      {% if job.degraded_agents %}
+        {% for agent in job.degraded_agents %}<span class="badge warn">{{ agent }}</span>{% endfor %}
+      {% else %}Aucun{% endif %}
+    </dd>
+    <dt>Étape du pipeline</dt><dd>{{ job.pipeline_stage or "—" }}</dd>
+    <dt>Évaluations datasets</dt>
+    <dd><span class="badge status-{{ job.dataset_status or 'disabled' }}">{{ job.dataset_status or "disabled" }}</span></dd>
+  </dl>
+
+  {% if job.error %}
+  <div class="error" role="alert">
+    <strong>Erreur :</strong> {{ job.error }}
+    {% if job.interrupted %}<p>Le traitement doit être relancé manuellement.</p>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if job.status in ("queued", "running") %}
+  <p class="notice">Le pipeline est en cours en arrière-plan. <a href="{{ url_for('review_detail', job_id=job.id) }}">Actualiser</a></p>
+  {% endif %}
+
+  <h2>Rapports</h2>
+  {% if available.synthesis %}
+  <p><a href="{{ url_for('review_report', job_id=job.id) }}">Afficher le rapport consolidé</a></p>
+  {% endif %}
+  <ul class="downloads">
+    {% for name in ("dependency", "debt", "security", "synthesis") %}
+    <li>
+      {{ name }} :
+      {% if available[name] %}
+      <a href="{{ url_for('review_download', job_id=job.id, name=name) }}">télécharger le JSON</a>
+      {% else %}
+      <span class="muted">indisponible</span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <h2>Évaluations datasets enchaînées</h2>
+  {% if job.run_datasets %}
+  <p class="muted">
+    Déclenchées automatiquement après la revue, sur les sous-ensembles locaux de référence
+    {% if dataset_limit %}(limite configurée : {{ dataset_limit }} échantillons CodeReviewer par tâche){% endif %}.
+    Ces métriques sont indépendantes de la PR soumise et ne lui sont pas attribuées.
+  </p>
+  {% if job.dataset_status in ("pending", "queued", "running") %}
+  <p class="notice">Pipeline datasets en cours ou en attente. <a href="{{ url_for('review_detail', job_id=job.id) }}">Actualiser</a></p>
+  {% endif %}
+  {% if job.dataset_error %}
+  <div class="error" role="alert"><strong>Datasets :</strong> {{ job.dataset_error }}</div>
+  {% endif %}
+  {% if job.dataset_tasks %}
+  <div class="table-wrap">
+    <table class="jobs">
+      <thead>
+        <tr>
+          <th>Évaluation</th><th>Statut</th><th>Durée (s)</th><th>Rapport</th><th>Détail</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for task in job.dataset_tasks %}
+        <tr>
+          <td>{{ task.label or task.key }}</td>
+          <td><span class="badge status-{{ task.status }}">{{ task.status }}</span></td>
+          <td>{{ "%.3f"|format(task.duration_seconds) if task.duration_seconds is not none else "—" }}</td>
+          <td>
+            {% if task.status == "done" and task.task and task.report_id %}
+            <a href="{{ url_for('benchmark_report', task=task.task, report_id=task.report_id) }}">Consulter</a>
+            {% else %}—{% endif %}
+          </td>
+          <td>{{ task.reason or task.note or "—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="notice">Aucune tâche dataset persistée pour le moment.</p>
+  {% endif %}
+  {% else %}
+  <p class="notice">Évaluations datasets non demandées pour cette revue.</p>
+  {% endif %}
+  <p><a href="{{ url_for('benchmarks') }}">Voir le tableau de bord des benchmarks</a></p>
+  <p><a href="{{ url_for('reviews') }}">Retour aux revues</a></p>
+</section>
+{% endblock %}

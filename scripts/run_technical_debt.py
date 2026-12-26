@@ -16,6 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.agents.technical_debt_agent.agent import TechnicalDebtAgent  # noqa: E402
+from src.core.redaction import install_redacting_filter  # noqa: E402
 from src.services.llm_service import get_llm  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,7 @@ def main() -> int:
         level=logging.INFO,
         format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
     )
+    install_redacting_filter()
 
     if args.pr is None and args.head is None:
         parser.error("--head est obligatoire lorsque --base est utilisé.")

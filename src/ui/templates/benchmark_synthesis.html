@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Benchmarks — synthèse{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Synthèse des benchmarks</h1>
+  <p class="muted">
+    Lecture directe des résultats persistés dans le stockage des évaluations : aucune métrique
+    n'est recalculée par l'interface. CLS, MSG, REF et SWE-bench mesurent des capacités
+    différentes ; aucun score global mixte n'est calculé.
+  </p>
+  <nav class="task-links">
+    {% for item in tasks %}
+    <a href="{{ url_for('benchmark_task', task=item.task) }}">{{ item.title }}</a>
+    {% endfor %}
+  </nav>
+</section>
+
+{% if errors %}
+<section class="card">
+  <h2>Rapports illisibles</h2>
+  <div class="error" role="alert">
+    <p>Les rapports suivants existent mais n'ont pas pu être lus (état d'échec de chargement) :</p>
+    <ul>
+      {% for item in errors %}
+      <li>{{ item.report_id }} — {{ item.error }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+
+{% if has_data %}
+{% for card in cards %}
+<section class="card benchmark-card">
+  <header class="card-head">
+    <h2><a href="{{ url_for('benchmark_report', task=card.task, report_id=card.report_id) }}">{{ card.title }}</a></h2>
+    <span class="badge">rapport {{ card.report_id }}</span>
+  </header>
+  <dl class="meta">
+    <dt>Généré le</dt><dd>{{ card.generated_at or "—" }}</dd>
+    <dt>Enregistrements</dt><dd>{{ card.records if card.records is not none else "—" }}</dd>
+  </dl>
+  {% if card.key_values %}
+  <div class="value-grid">
+    {% for item in card.key_values %}
+    <div class="value-item">
+      <span class="value-label">{{ item.label }}</span>
+      <span class="value-number">{{ item.value }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="notice">Aucune valeur de synthèse persistée dans ce rapport.</p>
+  {% endif %}
+  <p class="interpretation"><strong>Lecture :</strong> {{ card.summary }}</p>
+  <p><a href="{{ url_for('benchmark_report', task=card.task, report_id=card.report_id) }}">Ouvrir le rapport et ses exemples</a></p>
+</section>
+{% endfor %}
+{% else %}
+<section class="card">
+  <p class="notice">
+    Aucun résultat d'évaluation persisté n'est disponible pour le moment. Les pages afficheront
+    les valeurs dès qu'un rapport existera dans le dossier d'évaluation ; aucun zéro n'est simulé.
+  </p>
+</section>
+{% endif %}
+{% endblock %}

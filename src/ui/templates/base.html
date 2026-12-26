@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ page_title or "Revue multi-agents" }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}">Revue de code multi-agents</a>
+    <nav>
+      <a href="{{ url_for('index') }}">Nouvelle revue</a>
+      <a href="{{ url_for('reviews') }}">Revues</a>
+      <a href="{{ url_for('benchmarks') }}">Benchmarks</a>
+      <a href="{{ url_for('benchmark_agents') }}">Agents</a>
+      <a href="{{ url_for('benchmark_history') }}">Historique</a>
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}
+    <section class="card">
+      <h1>{{ page_title or "Information" }}</h1>
+      {% if standalone_message %}<p class="notice">{{ standalone_message }}</p>{% endif %}
+    </section>
+    {% endblock %}
+  </main>
+</body>
+</html>

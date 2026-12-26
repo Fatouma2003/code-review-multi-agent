@@ -1,4 +1,4 @@
-﻿from src.analyzers.security.analysis import (
+from src.analyzers.security.analysis import (
     SecurityAnalyzer,
     convert_semgrep_finding,
     detect_language,
@@ -39,6 +39,8 @@ def test_map_category():
     assert map_category("python.hardcoded-secret", {}) == "exposed_secret"
     assert map_category("python.sql-injection", {}) == "injection"
     assert map_category("python.weak-hash", {}) == "cryptography"
+    assert map_category("python.unsafe-pickle", {}) == "deserialization"
+    assert map_category("python.unsafe-yaml-load", {}) == "deserialization"
     assert map_category("python.auth-bypass", {}) == "authentication"
     assert map_category("python.insecure-config", {}) == "insecure_configuration"
     assert map_category("python.other-rule", {}) == "security"
@@ -151,7 +153,7 @@ def test_security_analyzer_normalizes_report():
     assert result.languages_analyzed == ["python", "typescript"]
     assert result.unsupported_languages == [".md"]
     assert result.analysis_errors == []
-    assert result.rules_executed == ["p/security-audit", "p/secrets"]
+    assert result.rules_executed == ["config/semgrep/local_rules.yaml"]
     assert "1 constat(s)" in result.summary
 
 

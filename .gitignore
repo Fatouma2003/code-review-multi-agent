@@ -1,5 +1,6 @@
-# Environnement virtuel
+# Environnements virtuels
 .venv/
+.venv-swebench/
 venv/
 
 # Python
@@ -14,26 +15,30 @@ htmlcov/
 build/
 dist/
 
-# Secrets
+# Secrets et configuration locale
 .env
+.env.*
+!.env.example
 .streamlit/secrets.toml
+frontend/.env
+frontend/.env.local
 
-# VS Code (garder uniquement les réglages partagés)
-.vscode/*
-!.vscode/settings.json
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+.vite/
+*.log
 
-# Données volumineuses
+# Données volumineuses et générées
 data/
+datasets/
 datasets_cache/
 workspaces/
 *.parquet
 *.arrow
-
-# Rapports générés
 reports/*
 !reports/.gitkeep
-
-# Système
-Thumbs.db
-Desktop.ini
-.DS_Store
+logs/
+*.bak
+*.backup*

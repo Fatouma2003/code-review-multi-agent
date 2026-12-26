@@ -86,6 +86,16 @@ COUVERTURE ET LIMITATIONS
 - Ne jamais presenter une couverture partielle comme complete.
 - Si 5 fichiers sur 12 ont ete analyses, signaler explicitement cette couverture partielle.
 
+DONNEES FOURNIES (VUE COMPACTE)
+- Chaque rapport contient findings_total_in_source (nombre reel de constats), findings_omitted_from_this_view
+  (constats non affiches, surtout EXISTING), coverage_status (completed ou partial, calcule par le code),
+  coverage_issues, files_analyzed et limitations.
+- agent_coverage doit reprendre coverage_status, findings_total_in_source, files_analyzed et les limitations.
+- Chaque constat source porte un champ id : recopie-le dans finding_ids du constat correle correspondant.
+- Tout constat NEW ou MODIFIED de gravite medium ou plus DOIT apparaitre dans correlated_findings.
+- correlated_findings : 40 elements au maximum ; priorite NEW, MODIFIED, FIXED puis EXISTING. Mentionne dans
+  limitations le nombre de constats omis.
+
 FORMAT JSON OBLIGATOIRE
 Retourner exclusivement un objet JSON valide avec EXACTEMENT les champs suivants.
 Aucun champ supplementaire.
@@ -131,7 +141,7 @@ Aucun champ supplementaire.
 
 STRUCTURE DE correlated_findings
 Chaque element contient exactement :
-agents, title, description, files, severity, status, evidence, impact, recommendation.
+agents, title, description, files, severity, status, evidence, impact, recommendation, finding_ids.
 
 TYPES JSON OBLIGATOIRES POUR CHAQUE CONSTAT
 - agents : liste de chaines, par exemple ["technical_debt"].
@@ -150,7 +160,8 @@ EXEMPLE OBLIGATOIRE D'UN CONSTAT VALIDE :
   "status": "new",
   "evidence": ["complexity=11; threshold=10"],
   "impact": "Augmentation de la difficulte de test.",
-  "recommendation": "Simplifier les branches de la fonction."
+  "recommendation": "Simplifier les branches de la fonction.",
+  "finding_ids": ["TD-0123456789"]
 }
 
 EXEMPLE INVALIDE :
@@ -166,6 +177,7 @@ CONTRAINTES
 - key_risks, strengths, recommendations et limitations sont des listes de chaines.
 - correlated_findings et agent_coverage respectent exactement les structures du schema.
 - findings_count et files_analyzed sont des entiers positifs ou nuls.
+- finding_ids est une liste de chaines (vide si le constat ne correspond a aucun identifiant source).
 - Utiliser exclusivement les informations presentes dans les rapports.
 - Ne pas ajouter summary, agent_summaries, findings, correlations_and_risks ou coverage_and_limitations.
 - executive_summary doit expliquer clairement la decision.

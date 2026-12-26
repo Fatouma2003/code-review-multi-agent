@@ -1,9 +1,8 @@
-﻿import json
+import json
 
 import pytest
 from config.settings import Settings
 from src.orchestration import workflow
-
 
 PR_URL = "https://github.com/octocat/demo/pull/42"
 
@@ -49,15 +48,15 @@ class FakeLLM:
 
     def reserve_initial_calls(self, count):
         if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-            raise ValueError("Nombre de r?servations invalide.")
+            raise ValueError("Nombre de réservations invalide.")
 
         if self._reservation_active:
-            raise RuntimeError("Une r?servation est d?j? active.")
+            raise RuntimeError("Une réservation est déjà active.")
 
         available = self.max_calls - self.calls
 
         if count > available:
-            raise RuntimeError("Budget insuffisant pour la r?servation.")
+            raise RuntimeError("Budget insuffisant pour la réservation.")
 
         self.reserved_calls = count
         self._reservation_active = True
@@ -231,19 +230,17 @@ def test_full_workflow_executes_all_agents_and_saves_reports(
         "output_dir": str(tmp_path),
     })
 
-    assert events == [
-        "github_init",
-        "prepare_pr",
-        "github_close",
+    # Les branches parallèles peuvent s'exécuter dans un ordre quelconque :
+    # on vérifie les phases, pas un ordre séquentiel artificiel.
+    assert events[:3] == ["github_init", "prepare_pr", "github_close"]
+    assert set(events[3:7]) == {
         "dependency_prepare",
         "debt_prepare",
         "debt_plan",
         "security_prepare",
-        "dependency",
-        "debt",
-        "security",
-        "synthesis",
-    ]
+    }
+    assert set(events[7:10]) == {"dependency", "debt", "security"}
+    assert events[10:] == ["synthesis"]
 
     assert calls["pr_url"] == PR_URL
     assert calls["workspace_name"] == "test-workspace"
@@ -391,9 +388,7 @@ def test_github_service_is_closed_when_pr_preparation_fails(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_workflow_stops_when_dependency_agent_fails(
-    monkeypatch, tmp_path
-):
+def test_dependency_agent_failure_is_isolated(monkeypatch, tmp_path):
     events = []
 
     class FakeGitHubService:
@@ -421,94 +416,104 @@ def test_workflow_stops_when_dependency_agent_fails(
             events.append("dependency_prepare")
             raise RuntimeError("Dependency analysis failed")
 
-    class ForbiddenAgent:
+    class FakeAgent:
+        label = "agent"
+
         def __init__(self, llm):
             pass
 
-        def prepare(self, *args, **kwargs):
-            events.append("unexpected_agent")
-            raise AssertionError("This agent must not execute")
+        def prepare(self, base_files, head_files, changed_files=None):
+            events.append(f"{self.label}_prepare")
+            return {"prepared": self.label}
 
-        def plan_interpretation(self, *args, **kwargs):
-            events.append("unexpected_agent")
-            raise AssertionError("This agent must not execute")
+        def plan_interpretation(self, result):
+            return []
 
-        def required_calls(self, *args, **kwargs):
-            events.append("unexpected_agent")
-            raise AssertionError("This agent must not execute")
+        def required_calls(self, planned_batches):
+            return len(planned_batches)
 
-        def interpret(self, *args, **kwargs):
-            events.append("unexpected_agent")
-            raise AssertionError("This agent must not execute")
+        def interpret(self, result, planned_batches=None):
+            events.append(self.label)
+            return {"agent": self.label, "findings": []}
 
-        def run(self, *args, **kwargs):
-            events.append("unexpected_agent")
-            raise AssertionError("This agent must not execute")
+    class FakeDebtAgent(FakeAgent):
+        label = "debt"
 
-    monkeypatch.setattr(
-        workflow, "get_llm", lambda settings: FakeLLM()
-    )
-    monkeypatch.setattr(
-        workflow, "GitHubService", FakeGitHubService
-    )
-    monkeypatch.setattr(
-        workflow, "DependencyAgent", FailingDependencyAgent
-    )
-    monkeypatch.setattr(
-        workflow, "TechnicalDebtAgent", ForbiddenAgent
-    )
-    monkeypatch.setattr(
-        workflow, "SecurityAgent", ForbiddenAgent
-    )
-    monkeypatch.setattr(
-        workflow, "SynthesizerAgent", ForbiddenAgent
-    )
+    class FakeSecurityAgent(FakeAgent):
+        label = "security"
 
-    graph = workflow.create_review_graph(make_settings())
+    class FakeSynthesizerAgent:
+        def __init__(self, llm):
+            pass
 
-    with pytest.raises(RuntimeError, match="Dependency analysis failed"):
-        graph.invoke({
-            "pr_url": PR_URL,
-            "output_dir": str(tmp_path),
-        })
+        def run(self, dependency_report, debt_report, security_report):
+            events.append("synthesis")
+            return {
+                "decision": "acceptable",
+                "risk_level": "low",
+                "agent_coverage": [],
+                "limitations": [],
+            }
 
-    assert events == ["dependency_prepare"]
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_global_budget_blocks_interpretation_before_any_llm_call(
-    monkeypatch, tmp_path
-):
-    events, _, _, _ = install_success_mocks(
-        monkeypatch,
-        max_calls=2,
-    )
+    monkeypatch.setattr(workflow, "get_llm", lambda settings: FakeLLM())
+    monkeypatch.setattr(workflow, "GitHubService", FakeGitHubService)
+    monkeypatch.setattr(workflow, "DependencyAgent", FailingDependencyAgent)
+    monkeypatch.setattr(workflow, "TechnicalDebtAgent", FakeDebtAgent)
+    monkeypatch.setattr(workflow, "SecurityAgent", FakeSecurityAgent)
+    monkeypatch.setattr(workflow, "SynthesizerAgent", FakeSynthesizerAgent)
 
     graph = workflow.create_review_graph(make_settings())
+    state = graph.invoke({"pr_url": PR_URL, "output_dir": str(tmp_path)})
 
-    with pytest.raises(
-        RuntimeError,
-        match="Budget Gemini global insuffisant avant interpretation",
-    ):
-        graph.invoke({
-            "pr_url": PR_URL,
-            "output_dir": str(tmp_path),
-        })
+    assert "dependency_prepare" in events
+    assert "synthesis" in events
+    assert "dependency" not in events
+    assert state["failed_agents"] == ["dependency"]
+    assert "dependency" in state["degraded_agents"]
+    assert any(error["agent"] == "dependency" and error["stage"] == "prepare" for error in state["agent_errors"])
 
-    # 1 appel Dependency + 1 dette + 0 s?curit? + 1 Synthesizer = 3.
-    # Le budget disponible est de 2.
-    assert events == [
-        "github_init",
-        "prepare_pr",
-        "github_close",
-        "dependency_prepare",
-        "debt_prepare",
-        "debt_plan",
-        "security_prepare",
-    ]
+    saved = {p.name for p in tmp_path.glob("*.json")}
+    assert {
+        "dependency_octocat_demo_42.json",
+        "debt_octocat_demo_42.json",
+        "security_octocat_demo_42.json",
+        "synthesis_octocat_demo_42.json",
+        "review_octocat_demo_42.json",
+    } == saved
+    index = json.loads((tmp_path / "review_octocat_demo_42.json").read_text(encoding="utf-8"))
+    assert index["status"] == "completed_with_degradation"
+    assert index["degraded_agents"] == ["dependency"]
+
+
+def test_insufficient_budget_degrades_instead_of_failing(monkeypatch, tmp_path):
+    events, _, _, _ = install_success_mocks(monkeypatch, max_calls=2)
+
+    graph = workflow.create_review_graph(make_settings())
+    state = graph.invoke({
+        "pr_url": PR_URL,
+        "output_dir": str(tmp_path),
+    })
+
+    # Besoins : dependency=1, dette=1, sécurité=0, synthèse=1 (total 3) pour 2 disponibles.
+    # Priorité déterministe : dette + synthèse financées, dependency non financé et dégradé.
+    assert state["budget_plan"]["funded"] == ["technical_debt", "synthesizer"]
+    assert state["budget_unfunded_agents"] == ["dependency"]
+    assert state["budget_plan"]["reserved"] == 2
+    assert "dependency" in state["degraded_agents"]
 
     assert "dependency" not in events
-    assert "debt" not in events
-    assert "security" not in events
-    assert "synthesis" not in events
-    assert list(tmp_path.iterdir()) == []
+    assert "debt" in events
+    assert "security" in events
+    assert "synthesis" in events
+
+    saved = {p.name for p in tmp_path.glob("*.json")}
+    assert {
+        "dependency_octocat_demo_42.json",
+        "debt_octocat_demo_42.json",
+        "security_octocat_demo_42.json",
+        "synthesis_octocat_demo_42.json",
+        "review_octocat_demo_42.json",
+    } == saved
+    index = json.loads((tmp_path / "review_octocat_demo_42.json").read_text(encoding="utf-8"))
+    assert index["status"] == "completed_with_degradation"
+    assert index["budget_unfunded_agents"] == ["dependency"]

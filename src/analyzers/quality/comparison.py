@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 
 from src.analyzers.quality.analysis import QualityAnalyzer
 from src.analyzers.quality.models import QualityAnalysisResult
+from src.core.matching import pair_findings
 from src.core.schemas import Finding, RegressionStatus
 
 EXTENSIONS = {
@@ -44,8 +46,32 @@ def _normalize_path(path: str) -> str:
     return path.replace("\\", "/")
 
 
-def _key(finding: Finding) -> tuple[str, str, str]:
-    return finding.category, finding.file or "", finding.title
+_METRIC = re.compile(r"(?:complexity|lines)=(\d+)")
+
+
+def _metric(finding: Finding) -> int | None:
+    """Valeur numérique mesurée (complexité ou nombre de lignes), si le constat en porte une."""
+    match = _METRIC.search(finding.evidence or "")
+    return int(match.group(1)) if match else None
+
+
+def _classify_pair(base: Finding, head: Finding) -> None:
+    """Statut d'un constat présent des deux côtés : seule une hausse de la mesure est un aggravement.
+
+    Une mesure en baisse mais toujours au-dessus du seuil reste « EXISTING » (amélioration
+    partielle, signalée dans la description) ; ce n'est pas une régression de la PR.
+    """  # noqa: E501
+    head.base_state = base.evidence
+    head.head_state = head.evidence
+    before, after = _metric(base), _metric(head)
+    if before is not None and after is not None and after > before:
+        head.status = RegressionStatus.MODIFIED
+        return
+    head.status = RegressionStatus.EXISTING
+    if before is not None and after is not None and after < before:
+        head.description += (
+            f" Mesure en baisse par rapport à BASE ({before} -> {after}) : amélioration partielle."
+        )
 
 
 def compare_quality(
@@ -93,36 +119,22 @@ def compare_quality(
 
         scope_paths = base_targets | head_targets
 
-    base_map = {_key(item): item for item in base_findings}
-    head_map = {_key(item): item for item in head_findings}
-
     results: list[Finding] = []
 
-    # Constats présents dans HEAD.
-    for key, head in head_map.items():
-        previous = base_map.get(key)
+    for pair in pair_findings(base_findings, head_findings):
+        if pair.head is None and pair.base is not None:
+            pair.base.status = RegressionStatus.FIXED
+            pair.base.head_state = "absent"
+            results.append(pair.base)
+        elif pair.head is not None and pair.base is None:
+            pair.head.status = RegressionStatus.NEW
+            pair.head.base_state = "absent"
+            results.append(pair.head)
+        elif pair.head is not None and pair.base is not None:
+            _classify_pair(pair.base, pair.head)
+            results.append(pair.head)
 
-        if previous is None:
-            head.status = RegressionStatus.NEW
-            head.base_state = "absent"
-        else:
-            head.base_state = previous.evidence
-            head.head_state = head.evidence
-
-            head.status = (
-                RegressionStatus.MODIFIED
-                if previous.evidence != head.evidence
-                else RegressionStatus.EXISTING
-            )
-
-        results.append(head)
-
-    # Constats présents dans BASE mais absents de HEAD.
-    for key, previous in base_map.items():
-        if key not in head_map:
-            previous.status = RegressionStatus.FIXED
-            previous.head_state = "absent"
-            results.append(previous)
+    results.sort(key=lambda f: (f.file or "", f.line or 0, f.category, f.id))
 
     # Métadonnées limitées au périmètre de la PR en mode ciblé.
     supported_paths = {
@@ -149,8 +161,9 @@ def compare_quality(
     summary = (
         f"{len(results)} constat(s) de dette technique : "
         f"{sum(x.status == RegressionStatus.NEW for x in results)} nouveau(x), "
-        f"{sum(x.status == RegressionStatus.MODIFIED for x in results)} aggravé(s)/modifié(s), "
-        f"{sum(x.status == RegressionStatus.FIXED for x in results)} corrigé(s)."
+        f"{sum(x.status == RegressionStatus.MODIFIED for x in results)} aggravé(s), "
+        f"{sum(x.status == RegressionStatus.FIXED for x in results)} corrigé(s), "
+        f"{sum(x.status == RegressionStatus.EXISTING for x in results)} préexistant(s)."
     )
 
     return QualityAnalysisResult(

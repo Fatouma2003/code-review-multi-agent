@@ -1,12 +1,11 @@
-"""Tests unitaires de la r?servation du budget LLM."""
+"""Tests unitaires de la réservation du budget LLM."""
 
 import pytest
-
 from src.services.llm_service import BaseLLM, LLMError
 
 
 class DummyLLM(BaseLLM):
-    """LLM local simulant une g?n?ration, sans acc?s r?seau."""
+    """LLM local simulant une génération, sans acc?s réseau."""
 
     def __init__(self, max_calls=5, fail=False):
         super().__init__(max_calls=max_calls)
@@ -17,9 +16,9 @@ class DummyLLM(BaseLLM):
         self.generated += 1
 
         if self.fail:
-            raise RuntimeError("Erreur fournisseur simul?e")
+            raise RuntimeError("Erreur fournisseur simulée")
 
-        return "R?ponse simul?e"
+        return "Réponse simulée"
 
 
 def test_conditional_call_cannot_consume_reserved_initial_budget():
@@ -38,14 +37,14 @@ def test_initial_calls_consume_reservations():
     llm = DummyLLM(max_calls=3)
     llm.reserve_initial_calls(2)
 
-    assert llm.complete("System", "Initial 1") == "R?ponse simul?e"
+    assert llm.complete("System", "Initial 1") == "Réponse simulée"
     assert llm.reserved_calls == 1
 
-    assert llm.complete("System", "Initial 2") == "R?ponse simul?e"
+    assert llm.complete("System", "Initial 2") == "Réponse simulée"
     assert llm.reserved_calls == 0
 
     with pytest.raises(LLMError, match="Aucun appel initial"):
-        llm.complete("System", "Initial suppl?mentaire")
+        llm.complete("System", "Initial supplémentaire")
 
     assert llm.calls == 2
     assert llm.generated == 2
@@ -82,15 +81,15 @@ def test_conditional_call_can_use_only_unreserved_budget():
         "System",
         "Appel conditionnel",
         conditional=True,
-    ) == "R?ponse simul?e"
+    ) == "Réponse simulée"
 
     assert llm.calls == 1
     assert llm.reserved_calls == 2
 
-    assert llm.complete("System", "Appel initial") == "R?ponse simul?e"
+    assert llm.complete("System", "Appel initial") == "Réponse simulée"
     assert llm.reserved_calls == 1
 
-    assert llm.complete("System", "Deuxi?me appel initial") == "R?ponse simul?e"
+    assert llm.complete("System", "Deuxième appel initial") == "Réponse simulée"
     assert llm.reserved_calls == 0
     assert llm.calls == 3
 
@@ -109,7 +108,7 @@ def test_second_reservation_is_rejected():
     llm = DummyLLM(max_calls=4)
     llm.reserve_initial_calls(2)
 
-    with pytest.raises(LLMError, match="d?j? active"):
+    with pytest.raises(LLMError, match="déjà active"):
         llm.reserve_initial_calls(1)
 
     assert llm.reserved_calls == 2

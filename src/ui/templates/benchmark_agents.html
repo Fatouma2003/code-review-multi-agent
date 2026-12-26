@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Comparaison des agents{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Comparaison des agents</h1>
+  <p class="muted">
+    Valeurs persistées uniquement : statistiques MSG par agent (matching relancé sur les
+    constats propres de chaque agent) et ablations CLS réellement exécutées. Aucune
+    attribution référence→agent n'est inventée et aucun score global n'est calculé.
+  </p>
+  <p><a href="{{ url_for('benchmarks') }}">Retour à la synthèse</a></p>
+</section>
+
+{% if notes %}
+<section class="card">
+  <h2>Rapports partiels</h2>
+  {% for note in notes %}<p class="notice">{{ note }}</p>{% endfor %}
+</section>
+{% endif %}
+
+{% if not has_data %}
+<section class="card">
+  <p class="notice">
+    Aucune statistique par agent ou ablation persistée n'est disponible. Rien n'est affiché
+    comme zéro ; relancez les évaluations concernées.
+  </p>
+</section>
+{% endif %}
+
+{% if msg_rows %}
+<section class="card">
+  <h2>CodeReviewer MSG — statistiques persistées par agent</h2>
+  <div class="table-wrap">
+    <table class="jobs">
+      <thead>
+        <tr>
+          <th>Rapport</th><th>Agent</th><th>Constats</th><th>Références</th>
+          <th>Réf. adressables</th><th>Rappel global</th><th>Rappel adressable</th>
+          <th>Précision borne basse</th><th>TP</th><th>FP</th><th>FN</th>
+          <th>FN adressables</th><th>Ambiguës</th><th>Non évaluable</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in msg_rows %}
+        <tr>
+          <td><a href="{{ url_for('benchmark_report', task='msg', report_id=row.rapport) }}">{{ row.rapport }}</a></td>
+          <td>{{ row.agent }}</td><td>{{ row.constats }}</td><td>{{ row.references }}</td>
+          <td>{{ row.adressables }}</td><td>{{ row.rappel }}</td><td>{{ row.rappel_adressable }}</td>
+          <td>{{ row.precision }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td>
+          <td>{{ row.fn_adressables }}</td><td>{{ row.ambigus }}</td><td>{{ row.non_evaluable }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="interpretation">
+    <strong>Interprétation courte :</strong> comparaison descriptive sur les commentaires de
+    référence ; « Indisponible » signale un dénominateur nul, pas un zéro.
+  </p>
+</section>
+{% endif %}
+
+{% if ablation_rows %}
+<section class="card">
+  <h2>CodeReviewer CLS — ablations individuelles persistées</h2>
+  <div class="table-wrap">
+    <table class="jobs">
+      <thead>
+        <tr>
+          <th>Rapport</th><th>Agent retiré</th><th>Agents actifs</th><th>Précision</th>
+          <th>Rappel</th><th>F1</th><th>Appels LLM</th><th>Durée (s)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in ablation_rows %}
+        <tr>
+          <td><a href="{{ url_for('benchmark_report', task='cls', report_id=row.rapport) }}">{{ row.rapport }}</a></td>
+          <td>{{ row.agent_retire }}</td><td>{{ row.agents_actifs }}</td><td>{{ row.precision }}</td>
+          <td>{{ row.rappel }}</td><td>{{ row.f1 }}</td><td>{{ row.llm_calls }}</td><td>{{ row.duree_s }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="interpretation">
+    <strong>Interprétation courte :</strong> chaque ablation relance le workflow sans un agent ;
+    F1 « Indisponible » signifie qu'aucun positif n'est prédit (dénominateur nul).
+  </p>
+</section>
+{% endif %}
+{% endblock %}

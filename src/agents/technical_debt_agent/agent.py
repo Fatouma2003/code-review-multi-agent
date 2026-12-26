@@ -14,7 +14,7 @@ from src.agents.technical_debt_agent.prompts import SYSTEM_PROMPT, USER_PROMPT
 from src.analyzers.quality.analysis import QualityAnalyzer
 from src.analyzers.quality.comparison import compare_quality
 from src.analyzers.quality.models import QualityAnalysisResult, QualityThresholds
-from src.core.schemas import Finding
+from src.core.schemas import Finding, RegressionStatus
 from src.services.llm_service import BaseLLM, LLMError
 
 logger = logging.getLogger(__name__)
@@ -206,6 +206,7 @@ class TechnicalDebtAgent:
         analyzer: QualityAnalyzer | None = None,
         thresholds: QualityThresholds | None = None,
         max_context_chars: int | None = None,
+        explain_existing: bool = False,
     ) -> None:
         if llm is None:
             raise ValueError("Une instance LLM est obligatoire pour TechnicalDebtAgent.")
@@ -226,6 +227,33 @@ class TechnicalDebtAgent:
         self.llm = llm
         self.analyzer = analyzer or QualityAnalyzer(thresholds=thresholds)
         self.max_context_chars = configured_chars
+        # Par défaut, la dette préexistante (EXISTING) n'est pas envoyée au LLM : elle n'est pas
+        # introduite par la PR et, sur un dépôt réel, représente l'essentiel des constats
+        # (195 sur 215 dans la PR 617 de spatialdata), donc l'essentiel du budget d'appels.
+        self.explain_existing = explain_existing
+
+    def _targets(self, result: QualityAnalysisResult) -> tuple[list[Finding], int]:
+        """Retourne (constats transmis au LLM, nombre de constats préexistants écartés)."""
+        if self.explain_existing:
+            return list(result.findings), 0
+        targets = [f for f in result.findings if f.status != RegressionStatus.EXISTING]
+        return targets, len(result.findings) - len(targets)
+
+    def _batch_role(
+        self, is_last: bool, batch_is_empty: bool, skipped_existing: int = 0
+    ) -> str:
+        if is_last and batch_is_empty and skipped_existing:
+            return (
+                "DERNIER LOT : aucun constat nouveau, aggravé ou corrigé à interpréter ; "
+                f"{skipped_existing} constat(s) préexistant(s) ne sont pas transmis (voir "
+                "le résumé déterministe). N'affirme pas qu'aucune dette n'existe."
+            )
+        if is_last:
+            return "DERNIER LOT : produire la synthèse globale de toute l'analyse."
+        return (
+            "LOT INTERMÉDIAIRE : produire une observation provisoire "
+            "portant uniquement sur les constats du lot actuel."
+        )
 
     def prepare(
         self,
@@ -233,7 +261,7 @@ class TechnicalDebtAgent:
         head_files: Mapping[str, str],
         changed_files: set[str] | None = None,
     ) -> QualityAnalysisResult:
-        """Ex?cute uniquement la comparaison d?terministe BASE/HEAD."""
+        """Exécute uniquement la comparaison déterministe BASE/HEAD."""
         return compare_quality(
             base_files,
             head_files,
@@ -245,15 +273,16 @@ class TechnicalDebtAgent:
         self,
         result: QualityAnalysisResult,
     ) -> list[list[Finding]]:
-        """Pr?pare et valide les lots sans effectuer d'appel Gemini."""
+        """Prépare et valide les lots sans effectuer d'appel Gemini."""
         effective_reserve = min(
             PROMPT_CONTEXT_RESERVE,
             self.max_context_chars - 1000,
         )
         available_chars = self.max_context_chars - effective_reserve
 
+        targets, skipped_existing = self._targets(result)
         batches = _build_batches(
-            result.findings,
+            targets,
             available_chars,
         )
 
@@ -262,11 +291,12 @@ class TechnicalDebtAgent:
             batches,
             available_chars,
             check_budget=False,
+            skipped_existing=skipped_existing,
         )
 
     @staticmethod
     def required_calls(planned_batches: list[list[Finding]]) -> int:
-        """Nombre d?appels initiaux n?cessaires, un par lot."""
+        """Nombre d'appels initiaux nécessaires, un par lot."""
         return len(planned_batches)
 
     def interpret(
@@ -274,7 +304,7 @@ class TechnicalDebtAgent:
         result: QualityAnalysisResult,
         planned_batches: list[list[Finding]] | None = None,
     ) -> QualityAnalysisResult:
-        """Exige l'interpr?tation Gemini compl?te."""
+        """Exige l'interprétation Gemini complète."""
         self._explain(result, planned_batches=planned_batches)
         return result
 
@@ -290,32 +320,37 @@ class TechnicalDebtAgent:
         return self.interpret(result, planned_batches=planned_batches)
 
     def _count_prompt_tokens(self, prompt: str) -> int:
-        """Compte les tokens du prompt complet, avec marge de sécurité."""
+        """Estime localement les tokens du prompt complet, avec marge de sécurité."""
+        try:
+            if hasattr(self.llm, "safe_token_count"):
+                safe_count = self.llm.safe_token_count(SYSTEM_PROMPT, prompt)
+            else:
+                token_count = self.llm.count_tokens(SYSTEM_PROMPT, prompt)
+                safe_count = ceil(token_count * TOKEN_SAFETY_MARGIN)
+        except Exception as exc:
+            raise TechnicalDebtAgentError(
+                f"Le compteur de tokens a retourné une valeur invalide : {exc}"
+            ) from exc
 
-        token_count = self.llm.count_tokens(
-            SYSTEM_PROMPT,
-            prompt,
-        )
-
-        if not isinstance(token_count, int) or token_count <= 0:
+        if not isinstance(safe_count, int) or safe_count <= 0:
             raise TechnicalDebtAgentError("Le compteur de tokens a retourné une valeur invalide.")
-
-        safe_count = ceil(token_count * TOKEN_SAFETY_MARGIN)
-
         return safe_count
 
     def _check_prompt_size(self, prompt: str) -> int:
         """Vérifie que le prompt complet respecte la limite configurée."""
+        if hasattr(self.llm, "ensure_prompt_fits"):
+            try:
+                return self.llm.ensure_prompt_fits(SYSTEM_PROMPT, prompt)
+            except LLMError as exc:
+                raise TechnicalDebtAgentError(str(exc)) from exc
 
         token_count = self._count_prompt_tokens(prompt)
-
         if token_count > self.llm.max_input_tokens:
             raise TechnicalDebtAgentError(
                 "Prompt trop volumineux : "
                 f"{token_count} tokens estimés avec marge de sécurité, "
                 f"limite configurée : {self.llm.max_input_tokens}."
             )
-
         return token_count
 
     def _plan_batches(
@@ -324,12 +359,20 @@ class TechnicalDebtAgent:
         batches: list[list[Finding]],
         available_chars: int,
         check_budget: bool = True,
+        skipped_existing: int = 0,
     ) -> list[list[Finding]]:
         """Prépare les lots et vérifie le budget avant toute génération Gemini."""
 
         planned_batches = list(batches)
+        iterations = 0
+        max_iterations = max(5, sum(len(b) for b in batches) * 3 + 5)
 
         while True:
+            iterations += 1
+            if iterations > max_iterations:
+                raise TechnicalDebtAgentError(
+                    "Subdivision des lots anormale : protection contre une boucle infinie."
+                )
             split_index = None
 
             for index, batch in enumerate(planned_batches):
@@ -346,14 +389,7 @@ class TechnicalDebtAgent:
 
                 is_last_batch = index == len(planned_batches) - 1
 
-                batch_role = (
-                    "DERNIER LOT : produire la synthèse globale de toute l'analyse."
-                    if is_last_batch
-                    else (
-                        "LOT INTERMÉDIAIRE : produire une observation provisoire "
-                        "portant uniquement sur les constats du lot actuel."
-                    )
-                )
+                batch_role = self._batch_role(is_last_batch, not batch, skipped_existing)
 
                 findings_json = _payload(
                     batch,
@@ -389,8 +425,12 @@ class TechnicalDebtAgent:
             if split_index is None:
                 break
 
-            # Subdivision du premier lot trop volumineux.
+            # Subdivision du premier lot trop volumineux (jamais un lot vide ou unitaire).
             batch = planned_batches.pop(split_index)
+            if len(batch) <= 1:
+                raise TechnicalDebtAgentError(
+                    "Subdivision impossible : lot vide ou réduit à un seul constat."
+                )
             middle = len(batch) // 2
 
             left_batch = batch[:middle]
@@ -415,13 +455,13 @@ class TechnicalDebtAgent:
 
             if len(planned_batches) > remaining_calls:
                 raise TechnicalDebtAgentError(
-                    "Budget Gemini insuffisant apr?s planification : "
-                    f"{len(planned_batches)} g?n?ration(s) n?cessaire(s), "
+                    "Budget Gemini insuffisant après planification : "
+                    f"{len(planned_batches)} génération(s) nécessaire(s), "
                     f"{remaining_calls} appel(s) disponible(s)."
                 )
 
             logger.info(
-                "Planification termin?e : %s lot(s), "
+                "Planification terminée : %s lot(s), "
                 "budget disponible : %s appel(s).",
                 len(planned_batches),
                 remaining_calls,
@@ -436,23 +476,26 @@ class TechnicalDebtAgent:
     ) -> None:
         """Explique tous les constats par lots et produit une synthèse globale."""
 
-        known = {finding.id: finding for finding in result.findings}
+        all_ids = {finding.id for finding in result.findings}
 
-        if len(known) != len(result.findings):
+        if len(all_ids) != len(result.findings):
             raise TechnicalDebtAgentError("Des identifiants de constats sont dupliqués.")
 
-        # Conserver le calcul n?cessaire ? la construction des payloads.
+        targets, skipped_existing = self._targets(result)
+        known = {finding.id: finding for finding in targets}
+
+        # Conserver le calcul nécessaire ? la construction des payloads.
         effective_reserve = min(
             PROMPT_CONTEXT_RESERVE,
             self.max_context_chars - 1000,
         )
         available_chars = self.max_context_chars - effective_reserve
 
-        # Le workflow transmet les lots pr?valid?s ; le mode standalone
-        # conserve la planification et le garde-fou budg?taire local.
+        # Le workflow transmet les lots prévalidés ; le mode standalone
+        # conserve la planification et le garde-fou budgétaire local.
         if planned_batches is None:
             batches = _build_batches(
-                result.findings,
+                targets,
                 available_chars,
             )
             planned_batches = self._plan_batches(
@@ -461,7 +504,7 @@ class TechnicalDebtAgent:
                 available_chars,
             )
 
-        # Phase 2 : ex?cution des lots d?j? valid?s.
+        # Phase 2 : exécution des lots déjà validés.
         pending_batches = deque(planned_batches)
 
         all_explanations: dict[str, str] = {}
@@ -527,14 +570,7 @@ class TechnicalDebtAgent:
             # La synthèse globale est demandée uniquement dans le dernier lot.
             is_last_batch = not pending_batches
 
-            batch_role = (
-                "DERNIER LOT : produire la synthèse globale de toute l'analyse."
-                if is_last_batch
-                else (
-                    "LOT INTERMÉDIAIRE : produire une observation provisoire "
-                    "portant uniquement sur les constats du lot actuel."
-                )
-            )
+            batch_role = self._batch_role(is_last_batch, not batch, skipped_existing)
 
             previous_summaries_text = (
                 "\n".join(
@@ -649,9 +685,10 @@ class TechnicalDebtAgent:
                 raise
 
             except (LLMError, ValueError) as exc:
-                logger.exception(
-                    "Interprétation Gemini échouée pour le lot %s.",
+                logger.error(
+                    "Interprétation Gemini échouée pour le lot %s (type=%s).",
                     batch_index,
+                    type(exc).__name__,
                 )
 
                 raise TechnicalDebtAgentError(
@@ -673,5 +710,11 @@ class TechnicalDebtAgent:
         # Affectation uniquement après validation complète.
         for finding_id, explanation in all_explanations.items():
             known[finding_id].explanation = explanation
+
+        if skipped_existing:
+            result.summary = (
+                f"{result.summary} {skipped_existing} constat(s) préexistant(s) non "
+                "transmis au LLM."
+            )
 
         result.summary = f"{result.summary} Analyse Gemini : {final_summary}"

@@ -275,3 +275,12 @@ Contrôles préalables utiles :
   patchs + LLM, pas les agents de revue. Un patch applicable ou syntaxiquement valide n'est **pas**
   un bug résolu.
 - Voir [`docs/VALIDATION_REPORT.md`](docs/VALIDATION_REPORT.md) pour les sorties réelles et les skips.
+
+## Démo statique du module d’évaluation
+
+Une démo autonome est disponible dans [`demo/index.html`](demo/index.html). Elle présente les six
+catégories, les indicateurs réels des 15 rapports persistés, les graphiques et les avertissements
+scientifiques sans nécessiter de backend, de base SQLite ou de clé API.
+
+Publication GitHub Pages : [`demo/README.md`](demo/README.md) et workflow
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml).

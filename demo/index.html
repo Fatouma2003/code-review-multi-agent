@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Démo statique du module d'évaluation des performances de CodeGuard AI : six catégories, métriques explicables et limites scientifiques.">
+  <title>Démo — Évaluation des performances | CodeGuard AI</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #4338ca;
+      --primary-soft: #eef2ff;
+      --emerald: #047857;
+      --emerald-soft: #ecfdf5;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --red: #b91c1c;
+      --red-soft: #fef2f2;
+      --slate: #475569;
+      --radius: 18px;
+      --shadow: 0 10px 30px rgba(15, 23, 42, 0.07);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.12), transparent 34rem),
+        radial-gradient(circle at 92% 8%, rgba(16, 185, 129, 0.08), transparent 28rem),
+        var(--bg);
+      line-height: 1.55;
+    }
+    a { color: var(--primary); }
+    button { font: inherit; }
+    .wrap { width: min(1180px, calc(100% - 32px)); margin: 0 auto; }
+    .demo-bar {
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 13px;
+      padding: 9px 0;
+    }
+    .demo-bar .wrap { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .demo-bar strong { color: #fff; }
+    .demo-bar a { color: #c7d2fe; }
+    .hero { padding: 46px 0 26px; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .02em;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 4px rgba(34, 197, 94, .15); }
+    h1 { font-size: clamp(30px, 4vw, 48px); line-height: 1.1; letter-spacing: -0.035em; margin: 18px 0 12px; max-width: 920px; }
+    .subtitle { font-size: 17px; color: var(--muted); max-width: 900px; margin: 0; }
+    .notice {
+      margin-top: 20px;
+      padding: 13px 16px;
+      border: 1px solid #c7d2fe;
+      background: #eef2ff;
+      color: #3730a3;
+      border-radius: 14px;
+      font-size: 14px;
+      max-width: 980px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin: 28px 0 18px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: 0 3px 14px rgba(15, 23, 42, .04);
+    }
+    .stat .k { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; }
+    .stat .l { font-size: 12px; color: var(--muted); margin-top: 4px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+    .meta-row { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0 26px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      border-radius: 999px; padding: 5px 11px;
+      font-size: 12px; font-weight: 700;
+      border: 1px solid transparent;
+    }
+    .pill-slate { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
+    .pill-green { background: var(--emerald-soft); color: var(--emerald); border-color: #a7f3d0; }
+    .pill-amber { background: var(--amber-soft); color: var(--amber); border-color: #fde68a; }
+    .pill-red { background: var(--red-soft); color: var(--red); border-color: #fecaca; }
+    .pill-indigo { background: var(--primary-soft); color: var(--primary); border-color: #c7d2fe; }
+    .tabs {
+      display: flex; gap: 8px; flex-wrap: wrap;
+      padding: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,.78);
+      backdrop-filter: blur(8px);
+      border-radius: 16px;
+      position: sticky;
+      top: 10px;
+      z-index: 5;
+      box-shadow: var(--shadow);
+    }
+    .tab {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--slate);
+      font-weight: 700;
+      font-size: 13px;
+      padding: 9px 13px;
+      border-radius: 11px;
+      cursor: pointer;
+      transition: .18s ease;
+    }
+    .tab:hover { background: var(--surface-soft); color: var(--text); }
+    .tab[aria-selected="true"] { background: var(--primary); color: #fff; box-shadow: 0 4px 12px rgba(67, 56, 202, .25); }
+    .tab:focus-visible, a:focus-visible { outline: 3px solid rgba(99, 102, 241, .45); outline-offset: 2px; }
+    main { padding: 22px 0 60px; }
+    .panel[hidden] { display: none; }
+    .grid { display: grid; gap: 16px; }
+    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: 0 4px 18px rgba(15, 23, 42, .04);
+      padding: 20px;
+    }
+    .card h2, .card h3 { margin-top: 0; letter-spacing: -0.02em; }
+    .card h2 { font-size: 21px; margin-bottom: 8px; }
+    .card h3 { font-size: 15px; margin-bottom: 12px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 13px; }
+    .category-head {
+      display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .category-head p { margin: 6px 0 0; color: var(--muted); max-width: 780px; }
+    .section-label {
+      font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #94a3b8;
+      margin: 0 0 10px;
+    }
+    .overview-card { cursor: pointer; transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease; text-align: left; color: inherit; font: inherit; width: 100%; }
+    .overview-card:hover { transform: translateY(-2px); border-color: #a5b4fc; box-shadow: 0 12px 28px rgba(67, 56, 202, .12); }
+    .overview-card .top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+    .overview-card h3 { margin: 0; font-size: 18px; }
+    .overview-card .count { font-size: 12px; color: var(--muted); font-weight: 700; }
+    .overview-card .main-metric { margin: 16px 0 6px; font-size: 20px; font-weight: 800; color: var(--primary); }
+    .overview-card .desc { font-size: 13px; color: var(--muted); min-height: 42px; }
+    .overview-card .open { margin-top: 14px; font-size: 12px; font-weight: 800; color: var(--primary); }
+    .metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .metric {
+      border: 1px solid var(--border);
+      background: #fbfdff;
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .metric .name { font-size: 12px; color: var(--muted); font-weight: 700; min-height: 32px; }
+    .metric .value { font-size: 24px; font-weight: 800; letter-spacing: -0.03em; margin: 6px 0 4px; }
+    .metric .detail { font-size: 11px; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 9px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #64748b; background: #f8fafc; }
+    tr:last-child td { border-bottom: 0; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 14px; }
+    .warning {
+      border: 1px solid #fcd34d;
+      background: #fffbeb;
+      color: #78350f;
+      border-radius: 14px;
+      padding: 14px 16px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .warning.info { border-color: #bae6fd; background: #f0f9ff; color: #075985; }
+    .chart { border: 1px solid var(--border); border-radius: 14px; padding: 16px; background: #fff; }
+    .chart-title { font-size: 14px; font-weight: 800; margin: 0 0 4px; }
+    .chart-desc { font-size: 12px; color: var(--muted); margin: 0 0 14px; }
+    .bars { display: grid; gap: 11px; }
+    .bar-row { display: grid; grid-template-columns: minmax(130px, 230px) 1fr 70px; gap: 10px; align-items: center; font-size: 12px; }
+    .bar-label { color: #475569; font-weight: 600; }
+    .bar-track { height: 12px; border-radius: 999px; background: #eef2f7; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6366f1, #4338ca); min-width: 2px; }
+    .bar-fill.green { background: linear-gradient(90deg, #34d399, #059669); }
+    .bar-fill.amber { background: linear-gradient(90deg, #fbbf24, #d97706); }
+    .bar-fill.red { background: linear-gradient(90deg, #f87171, #dc2626); }
+    .bar-value { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .matrix { display: grid; grid-template-columns: 92px 1fr 1fr; gap: 8px; align-items: stretch; }
+    .matrix .axis { display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); font-weight: 700; text-align: center; }
+    .cell { border-radius: 12px; padding: 13px 10px; text-align: center; border: 1px solid var(--border); }
+    .cell .v { font-size: 22px; font-weight: 800; }
+    .cell .l { font-size: 11px; color: var(--muted); font-weight: 700; }
+    .cell.tp { background: #ecfdf5; border-color: #a7f3d0; }
+    .cell.tn { background: #eef2ff; border-color: #c7d2fe; }
+    .cell.fp { background: #fffbeb; border-color: #fde68a; }
+    .cell.fn { background: #fef2f2; border-color: #fecaca; }
+    .list { margin: 8px 0 0; padding-left: 18px; color: #475569; font-size: 13px; }
+    .list li { margin: 5px 0; }
+    .grid-2 .card ul.list { margin-bottom: 0; }
+    .key-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .footer {
+      border-top: 1px solid var(--border);
+      background: rgba(255,255,255,.7);
+      padding: 26px 0 38px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .footer .wrap { display: flex; justify-content: space-between; gap: 18px; flex-wrap: wrap; align-items: center; }
+    .status-legend { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: #f1f5f9; padding: 2px 6px; border-radius: 6px; color: #334155; }
+    @media (max-width: 900px) {
+      .stats, .grid-3, .metric-grid, .key-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-2 { grid-template-columns: 1fr; }
+      .tabs { position: static; }
+    }
+    @media (max-width: 620px) {
+      .stats, .grid-3, .metric-grid, .key-grid { grid-template-columns: 1fr; }
+      .bar-row { grid-template-columns: 1fr; gap: 4px; }
+      .bar-value { text-align: left; }
+      .matrix { grid-template-columns: 58px 1fr 1fr; }
+      .wrap { width: min(100% - 22px, 1180px); }
+      .hero { padding-top: 30px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-bar">
+    <div class="wrap">
+      <span><strong>Démo statique</strong> — instantané vérifié des rapports persistés CodeGuard AI. Aucun backend requis.</span>
+      <a href="https://github.com/Fatouma2003/code-review-multi-agent" target="_blank" rel="noopener noreferrer">Voir le dépôt GitHub ↗</a>
+    </div>
+  </div>
+
+  <header class="wrap hero">
+    <span class="eyebrow"><span class="dot" aria-hidden="true"></span> Démo interactive · données réelles · 26/12/2026</span>
+    <h1>Évaluation des performances du système</h1>
+    <p class="subtitle">Analyse des performances de CodeGuard AI sur des datasets de référence indépendants, avec des métriques explicables, des résultats vérifiables et leurs limites scientifiques.</p>
+    <div class="notice">
+      Cette démo est un instantané en lecture seule des 15 rapports d’évaluation persistés. Elle ne remplace pas l’application complète : l’API Flask, l’authentification et la génération de nouveaux rapports restent disponibles dans le dépôt.
+    </div>
+
+    <div class="stats" aria-label="Statistiques globales">
+      <div class="stat"><div class="k">15</div><div class="l">Rapports disponibles</div></div>
+      <div class="stat"><div class="k">15</div><div class="l">Rapports terminés</div></div>
+      <div class="stat"><div class="k">6 / 6</div><div class="l">Catégories évaluées</div></div>
+      <div class="stat"><div class="k" style="font-size:20px;line-height:1.45">26/12/2026<br>12:42 UTC</div><div class="l">Dernière évaluation</div></div>
+    </div>
+
+    <div class="meta-row">
+      <span class="pill pill-slate">Lecture seule</span>
+      <span class="pill pill-slate">Aucun score global mixte</span>
+      <span class="pill pill-slate">Six protocoles séparés</span>
+      <span class="pill pill-green">Rapports officiels et personnels isolés</span>
+      <span class="pill pill-indigo">Métriques explicables</span>
+    </div>
+  </header>
+
+  <nav class="wrap" aria-label="Catégories d’évaluation">
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-tab="overview">Vue d’ensemble</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="ref">REF</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="msg">MSG</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="cls">CLS</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="swebench_static">SWE-bench Static</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="swebench_diagnosis">SWE-bench Diagnosis</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="swebench_resolution">SWE-bench Resolution</button>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="panel" id="panel-overview" role="tabpanel" aria-label="Vue d’ensemble"></section>
+    <section class="panel" id="panel-ref" role="tabpanel" aria-label="REF" hidden></section>
+    <section class="panel" id="panel-msg" role="tabpanel" aria-label="MSG" hidden></section>
+    <section class="panel" id="panel-cls" role="tabpanel" aria-label="CLS" hidden></section>
+    <section class="panel" id="panel-swebench_static" role="tabpanel" aria-label="SWE-bench Static" hidden></section>
+    <section class="panel" id="panel-swebench_diagnosis" role="tabpanel" aria-label="SWE-bench Diagnosis" hidden></section>
+    <section class="panel" id="panel-swebench_resolution" role="tabpanel" aria-label="SWE-bench Resolution" hidden></section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <div>
+        <strong>CodeGuard AI</strong> — démo statique du module d’évaluation.<br>
+        Les valeurs proviennent des rapports persistés ; aucune métrique n’est inventée.
+        <div class="status-legend" aria-label="Taxonomie des statuts">
+          <span class="pill pill-green">measured</span>
+          <span class="pill pill-indigo">measured_zero</span>
+          <span class="pill pill-slate">not_applicable</span>
+          <span class="pill pill-amber">not_evaluated</span>
+          <span class="pill pill-red">insufficient_data</span>
+        </div>
+      </div>
+      <div>
+        <a href="https://github.com/Fatouma2003/code-review-multi-agent" target="_blank" rel="noopener noreferrer">Dépôt GitHub</a>
+        · <a href="https://github.com/Fatouma2003/code-review-multi-agent/tree/main/docs" target="_blank" rel="noopener noreferrer">Documentation</a>
+      </div>
+    </div>
+  </footer>
+
+  <noscript>
+    <div class="wrap" style="padding-bottom:40px"><div class="warning">Activez JavaScript pour afficher la démo interactive.</div></div>
+  </noscript>
+
+  <script>
+    const DATA = {
+      overview: [
+        {
+          id: 'ref', label: 'REF', title: 'Code Refinement (REF)',
+          reports: 4, status: 'Fonctionnel non évalué', tone: 'amber',
+          main: 'Syntaxe 94 % · 0 / 200 raffinements valides',
+          desc: 'Raffinement de code sur 200 tentatives : aucun changement produit, aucun test fonctionnel exécuté.'
+        },
+        {
+          id: 'msg', label: 'MSG', title: 'Comment Generation (MSG)',
+          reports: 3, status: 'Borne inférieure', tone: 'amber',
+          main: '73 findings · 0 paire appariée · 200 références',
+          desc: 'Recherche de commentaires : les findings non appariés ne sont pas des faux positifs prouvés.'
+        },
+        {
+          id: 'cls', label: 'CLS', title: 'Diff Quality Estimation (CLS)',
+          reports: 3, status: 'Binaire déséquilibré', tone: 'indigo',
+          main: 'F1 0.2286 · Exactitude 0.4600 · MCC −0.0709',
+          desc: 'Détection de la présence d’un commentaire humain de revue : 16 TP, 20 FP, 88 FN, 76 TN.'
+        },
+        {
+          id: 'swebench_static', label: 'SWE Static', title: 'SWE-bench Static',
+          reports: 2, status: 'Validation par étapes', tone: 'green',
+          main: '5 chargées · 4 générées · 1 résolution confirmée',
+          desc: 'Génération, application, syntaxe, harness et résolution confirmée sont séparés.'
+        },
+        {
+          id: 'swebench_diagnosis', label: 'SWE Diagnosis', title: 'SWE-bench Diagnosis',
+          reports: 2, status: 'Youden négatif', tone: 'red',
+          main: 'Sensibilité 0 % · Faux positifs 20 % · J = −0.20',
+          desc: 'Diagnostic de régression : discrimination inverse ou insuffisante sur 5 instances.'
+        },
+        {
+          id: 'swebench_resolution', label: 'SWE Resolution', title: 'SWE-bench Resolution',
+          reports: 1, status: 'Résolution non évaluée', tone: 'amber',
+          main: '4 / 5 générations · 80 % patches valides',
+          desc: 'Le harness n’a pas été demandé : la résolution reste non évaluée.'
+        }
+      ],
+      categories: {
+        ref: {
+          title: 'Code Refinement (REF)',
+          subtitle: 'Évaluer la capacité à produire un raffinement de code vérifiable à partir d’un diff et d’un commentaire de référence.',
+          dataset: 'CodeReviewer — Code Refinement (REF)', agent: 'Raffinement déterministe', sample: '200 tentatives (rapport 200)',
+          statuses: [['Évaluation terminée', 'green'], ['Fonctionnel non évalué', 'amber'], ['Échantillon très faible pour les variantes LLM', 'amber']],
+          warning: 'Le taux de syntaxe inclut ici du code original inchangé. Il ne démontre pas que l’agent a produit des corrections syntaxiquement valides. Aucun test fonctionnel n’a été exécuté.',
+          keyMetrics: [
+            ['Taux de syntaxe', '94 %', '188 / 200 · inclut du code inchangé', 'amber'],
+            ['Raffinements valides', '0 %', '0 / 200 · measured_zero', 'indigo'],
+            ['Aucun changement', '100 %', '200 / 200', 'slate'],
+            ['Tests fonctionnels', '0', 'Aucun test exécuté', 'amber'],
+            ['Validation fonctionnelle', 'N/A', 'not_evaluated · aucun test', 'amber'],
+            ['Acceptation de référence', 'N/A', 'indisponible', 'slate']
+          ],
+          metrics: [
+            ['Tentatives', '200', '200', 'measured', 'Comptage issu du rapport persisté'],
+            ['Sans changement', '200', '200 / 200', 'measured', 'Taux de non-modification'],
+            ['Raffinements valides', '0', '0 / 200', 'measured_zero', 'Aucun raffinement valide produit'],
+            ['Taux de syntaxe', '94 %', '188 / 200', 'measured', 'Inclut du code original inchangé'],
+            ['Tests fonctionnels exécutés', '0', '—', 'measured_zero', 'Aucun test fonctionnel'],
+            ['Validation fonctionnelle', 'N/A', '—', 'not_evaluated', 'Aucun test fonctionnel n’a été exécuté'],
+            ['Acceptation de référence', 'N/A', '—', 'not_evaluated', 'Référence non disponible comme critère d’acceptation'],
+            ['Similarité de lignes avec la référence', '0.9866', '—', 'measured', 'Lecture descriptive uniquement']
+          ],
+          chart: {
+            title: 'Étapes du raffinement sur 200 tentatives',
+            desc: 'Les barres sont normalisées sur 200. La syntaxe valide inclut le code inchangé.',
+            items: [
+              ['Tentatives', 100, '100 %'],
+              ['Sans changement', 100, '100 %'],
+              ['Syntaxe valide', 94, '94 %'],
+              ['Raffinements valides', 0, '0 %'],
+              ['Tests fonctionnels', 0, '0 %']
+            ]
+          },
+          analysis: {
+            strengths: ['Rapport reproductible sur 200 tentatives avec traçabilité des compteurs.', 'Séparation explicite entre syntaxe, changement réel et validation fonctionnelle.'],
+            improvements: ['Aucun raffinement valide produit sur cet échantillon.', 'La validation fonctionnelle reste à exécuter pour évaluer l’effet réel des corrections.'],
+            anomalies: ['Le taux de syntaxe de 94 % coexiste avec 0 / 200 raffinement valide : le taux élevé reflète du code original inchangé.'],
+            limits: ['Aucun test fonctionnel exécuté.', 'Les variantes LLM portent sur seulement 3 échantillons.', 'Le taux de syntaxe ne démontre pas la validité fonctionnelle.']
+          },
+          pedagogy: 'À retenir : un fichier syntaxiquement valide n’est pas nécessairement un fichier corrigé. Ici, l’agent n’a produit aucun changement, donc le taux de syntaxe mesure surtout la validité du code d’origine.'
+        },
+        msg: {
+          title: 'Comment Generation (MSG)',
+          subtitle: 'Évaluer la génération de commentaires de revue à partir des références humaines et des findings produits.',
+          dataset: 'CodeReviewer — Comment Generation (MSG)', agent: 'Technical Debt + Security', sample: '200 références (rapport 200)',
+          statuses: [['Évaluation terminée', 'green'], ['Précision en borne inférieure', 'amber'], ['Aucun F1 par catégorie', 'slate']],
+          warning: 'Un finding non apparié n’est pas nécessairement une erreur : il peut correspondre à un problème réel qui n’existe pas dans les commentaires de référence.',
+          keyMetrics: [
+            ['Références', '200', '16 adressables · 184 non adressables', 'slate'],
+            ['Findings prédits', '73', '73 non appariés', 'slate'],
+            ['Paires appariées', '0', '0 / 200', 'measured_zero'],
+            ['Rappel global', '0 %', '0 / 200', 'measured_zero'],
+            ['Rappel adressable', '0 %', '0 / 16', 'measured_zero'],
+            ['Précision (borne inf.)', '0 %', '0 / 73', 'indigo'],
+            ['F1 global', '0 %', '0 paire appariée', 'measured_zero']
+          ],
+          metrics: [
+            ['Commentaires de référence', '200', '200', 'measured', 'Références humaines du rapport'],
+            ['Findings prédits', '73', '73', 'measured', 'Findings produits par les agents'],
+            ['Paires appariées', '0', '0 / 200', 'measured_zero', 'Aucun appariement'],
+            ['Références adressables', '16', '16 / 200', 'measured', 'Références qui peuvent recevoir un finding'],
+            ['Références non adressables', '184', '184 / 200', 'measured', 'Sans correspondance possible dans le protocole'],
+            ['Findings non appariés', '73', '73 / 73', 'measured', 'Ne sont pas des faux positifs prouvés'],
+            ['Rappel global', '0 %', '0 / 200', 'measured_zero', 'Rappel sur toutes les références'],
+            ['Rappel adressable', '0 %', '0 / 16', 'measured_zero', 'Rappel sur les références adressables'],
+            ['Précision (borne inférieure)', '0 %', '0 / 73', 'indigo', 'Seuls les paires appariées sont comptées'],
+            ['F1 global', '0 %', '0 paire appariée', 'measured_zero', 'Calculé sur les paires appariées']
+          ],
+          chart: {
+            title: 'Couverture des références et findings',
+            desc: 'Les barres comparent les volumes ; aucun F1 par catégorie n’est inventé.',
+            items: [
+              ['Références', 100, '200'],
+              ['Références adressables', 8, '16'],
+              ['Références non adressables', 92, '184'],
+              ['Findings prédits', 36.5, '73'],
+              ['Paires appariées', 0, '0']
+            ]
+          },
+          analysis: {
+            strengths: ['Distinction claire entre références adressables et non adressables.', 'Précision présentée uniquement comme borne inférieure, sans surinterprétation.'],
+            improvements: ['Aucune paire appariée sur 200 références.', 'Les 73 findings non appariés nécessitent une revue qualitative avant toute conclusion.'],
+            anomalies: ['Aucun appariement détecté malgré 73 findings : le taux d’appariement est nul.'],
+            limits: ['Un finding non apparié n’est pas nécessairement une erreur.', 'Le protocole ne permet pas de calculer un F1 par catégorie.', 'La précision réelle est au moins égale à la borne inférieure, pas nécessairement égale.']
+          },
+          pedagogy: 'À retenir : la borne inférieure de précision est un minimum prouvé, pas une estimation complète. Les 73 findings non appariés peuvent contenir de vrais problèmes absents des commentaires de référence.'
+        },
+        cls: {
+          title: 'Diff Quality Estimation (CLS)',
+          subtitle: 'Détecter la présence d’un commentaire de revue humaine dans un diff : tâche binaire, classe positive = commentaire humain réel.',
+          dataset: 'CodeReviewer — Diff Quality Estimation (CLS)', agent: 'Technical Debt + Security', sample: '200 échantillons (rapport 200)',
+          statuses: [['Évaluation terminée', 'green'], ['Classe positive : commentaire humain', 'indigo'], ['Métriques multiclasses N/A', 'slate']],
+          warning: 'N/A — métrique non applicable à l’évaluation binaire actuelle pour Macro F1, Micro F1 et Weighted F1.',
+          keyMetrics: [
+            ['F1', '0.2286', '0.2286 · classe positive humaine', 'slate'],
+            ['Exactitude', '0.4600', '92 / 200', 'slate'],
+            ['Précision', '0.4444', '16 / 36', 'slate'],
+            ['Rappel', '0.1538', '16 / 104', 'red'],
+            ['MCC', '−0.0709', '—', 'slate'],
+            ['Balanced Accuracy', 'N/A', 'non persistée', 'amber'],
+            ['Macro / Micro / Weighted F1', 'N/A', 'binaire uniquement', 'amber']
+          ],
+          metrics: [
+            ['Vrais positifs (TP)', '16', '—', 'measured', 'Commentaire humain prédit signalé'],
+            ['Faux positifs (FP)', '20', '—', 'measured', 'Signalé sans commentaire humain'],
+            ['Faux négatifs (FN)', '88', '—', 'measured', 'Commentaire humain non signalé'],
+            ['Vrais négatifs (TN)', '76', '—', 'measured', 'Absence correctement non signalée'],
+            ['Exactitude', '0.4600', '92 / 200', 'measured', 'Seuil non utilisé pour un verdict automatique'],
+            ['Précision', '0.4444', '16 / 36', 'measured', 'Parmi les signalements'],
+            ['Rappel', '0.1538', '16 / 104', 'measured', 'Parmi les commentaires humains'],
+            ['F1', '0.2286', '—', 'measured', 'Compromis précision/rappel'],
+            ['MCC', '−0.0709', '—', 'measured', 'Corrélation de Matthews'],
+            ['Balanced Accuracy', 'N/A', '—', 'not_evaluated', 'Non persistée dans le rapport'],
+            ['Prévalence', '0.5200', '104 / 200', 'measured', 'Part de commentaires humains'],
+            ['Taux de signalement', '0.1800', '36 / 200', 'measured', 'Part de diffs signalés'],
+            ['Macro F1 / Micro F1 / Weighted F1', 'N/A', '—', 'not_applicable', 'Métrique non applicable à l’évaluation binaire actuelle']
+          ],
+          matrix: { tp: 16, fp: 20, fn: 88, tn: 76 },
+          chart: {
+            title: 'Précision, rappel, F1 et exactitude',
+            desc: 'Les faux négatifs dominent : 88 commentaires humains ne sont pas signalés.',
+            items: [
+              ['Exactitude', 46, '0.4600'],
+              ['Précision', 44.4, '0.4444'],
+              ['Rappel', 15.4, '0.1538'],
+              ['F1', 22.9, '0.2286']
+            ]
+          },
+          analysis: {
+            strengths: ['Tous les effectifs TP/FP/FN/TN sont explicites et vérifiables.', 'Les métriques non persistées ou non applicables sont signalées sans invention.'],
+            improvements: ['Rappel faible : 88 commentaires humains sur 104 ne sont pas signalés.', 'La précision de 0.4444 indique 20 faux positifs pour 16 vrais positifs.'],
+            anomalies: ['Le MCC est négatif (−0.0709), proche d’une absence de discrimination.', 'Les faux négatifs (88) dominent largement les vrais positifs (16).'],
+            limits: ['Balanced Accuracy non persistée.', 'Macro/Micro/Weighted F1 non applicables à une évaluation binaire.', 'Aucun seuil automatique de satisfaction n’est appliqué.']
+          },
+          pedagogy: 'À retenir : un rappel de 0.1538 signifie que le système rate plus de huit commentaires humains sur dix. L’exactitude de 0.4600 peut sembler modérée mais masque un fort déséquilibre des erreurs.'
+        },
+        swebench_static: {
+          title: 'SWE-bench Static',
+          subtitle: 'Valider un patch généré par étapes distinctes : génération, application, syntaxe, même fichiers, harness et résolution confirmée.',
+          dataset: 'SWE-bench — sous-ensemble local reproductible', agent: 'PatchGenerator (agents-patchgen-gemini-3.5-flash-lite)', sample: '5 instances chargées',
+          statuses: [['Validation par étapes', 'green'], ['Échantillon très faible', 'amber'], ['1 résolution confirmée / 5', 'indigo']],
+          warning: 'Lecture par étapes : un patch généré, applicable et syntaxiquement valide n’est pas encore un problème résolu. Seul le harness officiel confirme la résolution.',
+          keyMetrics: [
+            ['Instances chargées', '5', 'rapport SWE-bench Static', 'slate'],
+            ['Patches générés', '4', '4 / 5 · 1 vide', 'slate'],
+            ['Applicables proprement', '4', '4 / 4 générés', 'green'],
+            ['Syntaxe valide', '4', '4 / 4 générés', 'green'],
+            ['Mêmes fichiers', '2', '2 / 4 générés', 'amber'],
+            ['Jugés par le harness', '4', '4 / 4 générés', 'indigo'],
+            ['Tests passés', '1', '1 / 4 jugés', 'amber'],
+            ['Résolutions confirmées', '1 / 5', '20 % · 1 / 5', 'green']
+          ],
+          metrics: [
+            ['Instances chargées', '5', '—', 'measured', 'Sous-ensemble local reproductible'],
+            ['Patches générés', '4', '4 / 5', 'measured', 'Une génération vide'],
+            ['Patches vides', '1', '—', 'measured', 'Échec de génération'],
+            ['Applicables proprement', '4', '4 / 4 générés', 'measured', 'Application du diff'],
+            ['Syntaxe valide', '4', '4 / 4 générés', 'measured', 'Validation syntaxique'],
+            ['Mêmes fichiers que la référence', '2', '2 / 4 générés', 'measured', 'Similarité de fichiers'],
+            ['Jugés par le harness', '4', '4 / 4 générés', 'measured', 'Exécution officielle'],
+            ['Tests passés', '1', '1 / 4 jugés', 'measured', 'Tests du harness'],
+            ['Résolutions confirmées', '1', '1 / 5', 'measured', 'Seule la résolution confirmée compte comme succès']
+          ],
+          chart: {
+            title: 'Pipeline SWE-bench Static — 5 instances',
+            desc: 'Chaque étape a son propre dénominateur ; les barres sont exprimées sur 5 instances.',
+            items: [
+              ['Chargées', 100, '5 / 5'],
+              ['Générées', 80, '4 / 5'],
+              ['Applicables', 80, '4 / 5'],
+              ['Syntaxe valide', 80, '4 / 5'],
+              ['Jugées harness', 80, '4 / 5'],
+              ['Tests passés', 20, '1 / 5'],
+              ['Résolution confirmée', 20, '1 / 5']
+            ]
+          },
+          analysis: {
+            strengths: ['Les étapes sont séparées et les dénominateurs sont explicites.', 'La résolution confirmée (1 / 5) est distinguée des validations intermédiaires.'],
+            improvements: ['Une génération vide sur cinq.', 'Deux patches sur quatre ne touchent pas les mêmes fichiers que la référence.'],
+            anomalies: ['La limitation historique contradictoire est corrigée au niveau de la présentation sans modifier les fichiers historiques.'],
+            limits: ['Échantillon de 5 instances seulement.', 'Une validation statique ou un test isolé ne garantit pas la résolution générale.']
+          },
+          pedagogy: 'À retenir : la chaîne est cumulative mais chaque taux possède son propre dénominateur. 4 patches applicables sur 4 générés ne signifie pas 4 résolutions sur 5 instances.'
+        },
+        swebench_diagnosis: {
+          title: 'SWE-bench Diagnosis',
+          subtitle: 'Mesurer la capacité du diagnostic à signaler une régression et à cibler la bonne direction, sans confondre diagnostic et résolution.',
+          dataset: 'SWE-bench — diagnostic local', agent: 'Diagnostic de régression', sample: '5 instances évaluées',
+          statuses: [['Youden J négatif', 'red'], ['Spécificité dérivée', 'amber'], ['Aucune matrice inventée', 'slate']],
+          warning: 'La spécificité est dérivée des compteurs persistés (4 non-régressions non signalées sur 5). Aucune précision ni matrice de confusion n’est inventée. Un diagnostic n’est pas une résolution.',
+          keyMetrics: [
+            ['Instances évaluées', '5', '—', 'slate'],
+            ['Sensibilité', '0 %', '0 / 5 · measured_zero', 'red'],
+            ['Faux positifs (fausse alerte)', '20 %', '1 / 5', 'amber'],
+            ['Spécificité dérivée', '80 %', '4 / 5 dérivées', 'indigo'],
+            ['Youden J', '−0.20', 'sensibilité − faux positifs', 'red'],
+            ['Localisation inverse', '0 %', '0 / 5', 'measured_zero'],
+            ['Fichier de patch touché', '0 %', '0 / 5', 'measured_zero']
+          ],
+          metrics: [
+            ['Instances évaluées', '5', '—', 'measured', 'Instances utilisables'],
+            ['Sensibilité (régression détectée)', '0 %', '0 / 5', 'measured_zero', 'Aucune régression signalée'],
+            ['Taux de faux positifs', '20 %', '1 / 5', 'measured', 'Une fausse alerte'],
+            ['Spécificité', '80 %', '4 / 5', 'measured', 'Dérivée des indicateurs persistés'],
+            ['Youden J', '−0.20', 'sensibilité − faux positifs', 'measured', 'Discrimination négative'],
+            ['Taux de localisation inverse', '0 %', '0 / 5', 'measured_zero', 'Aucune localisation inverse'],
+            ['Taux de fichiers de patch corrects (inverse)', '0 %', '0 / 5', 'measured_zero', 'Aucun fichier de patch touché']
+          ],
+          chart: {
+            title: 'Discrimination du diagnostic',
+            desc: 'J = Sensibilité + Spécificité − 1. Une valeur négative indique une discrimination inverse ou insuffisante.',
+            items: [
+              ['Sensibilité', 0, '0 %'],
+              ['Faux positifs', 20, '20 %'],
+              ['Spécificité', 80, '80 %'],
+              ['Localisation inverse', 0, '0 %'],
+              ['Fichier de patch touché', 0, '0 %']
+            ],
+            signed: { label: 'Youden J', value: -0.20 }
+          },
+          analysis: {
+            strengths: ['La spécificité est dérivée explicitement des compteurs persistés.', 'La distinction entre diagnostic et résolution est explicite.'],
+            improvements: ['Sensibilité nulle : aucune régression n’est détectée.', 'Aucune localisation inverse ni fichier de patch correct n’est observé.'],
+            anomalies: ['Youden J = −0.20 : le diagnostic discrimine moins bien que le hasard sur cet échantillon.'],
+            limits: ['Aucune précision ni matrice de confusion ne sont calculées.', 'Diagnostic ≠ résolution.', 'Échantillon de 5 instances seulement.']
+          },
+          pedagogy: 'À retenir : une spécificité élevée (80 %) ne compense pas une sensibilité nulle. Le Youden J négatif montre que le signal global est inversé ou inutilisable en l’état.'
+        },
+        swebench_resolution: {
+          title: 'SWE-bench Resolution',
+          subtitle: 'Suivre la génération de patchs sans confondre patch valide et problème résolu : la résolution exige l’exécution du harness.',
+          dataset: 'SWE-bench — résolution locale', agent: 'PatchGenerator (résolution)', sample: '5 instances de résolution',
+          statuses: [['Génération réussie sur 4 / 5', 'green'], ['Harness non demandé', 'amber'], ['Résolution non évaluée', 'red']],
+          warning: 'La génération d’un patch valide ne signifie pas que le problème est résolu. La résolution ne peut être confirmée qu’après l’exécution et la validation du harness.',
+          keyMetrics: [
+            ['Instances de résolution', '5', '—', 'slate'],
+            ['Générations réussies', '4', '4 / 5', 'green'],
+            ['Erreurs de génération', '1', '1 / 5', 'amber'],
+            ['Taux de patches valides', '80 %', '4 / 5', 'green'],
+            ['Statut d’application', 'N/A', 'non évalué', 'amber'],
+            ['Évaluation harness', 'N/A', 'non demandée', 'amber'],
+            ['Résolution confirmée', 'N/A', 'not_evaluated', 'red']
+          ],
+          metrics: [
+            ['Instances de résolution', '5', '—', 'measured', 'Instances chargées'],
+            ['Générations réussies', '4', '4 / 5', 'measured', 'Génération de patch'],
+            ['Erreurs de génération', '1', '1 / 5', 'measured', 'Une erreur'],
+            ['Taux de patches valides', '80 %', '4 / 5', 'measured', 'Génération valide uniquement'],
+            ['Statut d’application', 'N/A', '—', 'not_evaluated', 'Non évalué'],
+            ['Évaluation harness', 'N/A', '—', 'not_evaluated', 'Harness non demandé'],
+            ['Résolution confirmée', 'N/A', '—', 'not_evaluated', 'La résolution reste non évaluée']
+          ],
+          chart: {
+            title: 'Génération et résolution — deux étapes distinctes',
+            desc: 'La génération peut réussir sans que la résolution soit connue.',
+            items: [
+              ['Instances', 100, '5 / 5'],
+              ['Générations réussies', 80, '4 / 5'],
+              ['Erreurs de génération', 20, '1 / 5'],
+              ['Harness exécuté', 0, 'Non demandé'],
+              ['Résolution confirmée', 0, 'N/A']
+            ]
+          },
+          analysis: {
+            strengths: ['Séparation nette entre génération et résolution.', 'Le statut non évalué est explicite et ne masque pas une absence de preuve.'],
+            improvements: ['Exécuter le harness pour transformer les 4 générations réussies en preuves de résolution.', 'Analyser l’unique erreur de génération.'],
+            anomalies: ['Le taux de 80 % concerne uniquement la génération : il ne doit jamais être comparé directement au taux de résolution de SWE-bench Static.'],
+            limits: ['Résolution non évaluée car le harness n’a pas été demandé.', 'Un patch valide n’est pas un problème résolu.', 'Échantillon de 5 instances.']
+          },
+          pedagogy: 'À retenir : 4 générations réussies sur 5 ne signifient pas 4 résolutions sur 5. Sans exécution du harness, la seule conclusion valide est que la résolution n’est pas évaluée.'
+        }
+      }
+    };
+
+    const STATUS_LABEL = {
+      measured: ['measured', 'green'],
+      measured_zero: ['measured_zero', 'indigo'],
+      not_applicable: ['not_applicable', 'slate'],
+      not_evaluated: ['not_evaluated', 'amber'],
+      insufficient_data: ['insufficient_data', 'red']
+    };
+
+    function esc(value) {
+      return String(value).replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+    }
+
+    function pill(text, tone) {
+      return `<span class="pill pill-${tone || 'slate'}">${esc(text)}</span>`;
+    }
+
+    function renderOverview() {
+      const cards = DATA.overview.map((category) => `
+        <button class="card overview-card" type="button" data-open="${category.id}" aria-label="Ouvrir la catégorie ${esc(category.title)}">
+          <div class="top">
+            <div>
+              <div class="section-label">${esc(category.label)}</div>
+              <h3>${esc(category.title)}</h3>
+            </div>
+            ${pill(category.status, category.tone)}
+          </div>
+          <div class="main-metric">${esc(category.main)}</div>
+          <div class="desc">${esc(category.desc)}</div>
+          <div class="open">${category.reports} rapport${category.reports > 1 ? 's' : ''} · Ouvrir la catégorie →</div>
+        </button>
+      `).join('');
+      document.getElementById('panel-overview').innerHTML = `
+        <div class="card" style="margin-bottom:16px">
+          <p class="section-label">Principes de lecture</p>
+          <h2>Six catégories, six protocoles, aucune moyenne artificielle</h2>
+          <p class="muted small" style="margin-bottom:0">Chaque catégorie possède son propre dataset, son protocole et ses dénominateurs. Un score global mixte serait scientifiquement trompeur : les résultats restent séparés et chaque métrique affiche son statut et ses limites.</p>
+        </div>
+        <div class="grid grid-3">${cards}</div>
+      `;
+      document.querySelectorAll('[data-open]').forEach((button) => {
+        button.addEventListener('click', () => selectTab(button.dataset.open));
+      });
+    }
+
+    function renderMetrics(category) {
+      const keyCards = category.keyMetrics.map(([name, value, detail, tone]) => `
+        <div class="metric">
+          <div class="name">${esc(name)}</div>
+          <div class="value" style="color:${tone === 'red' ? '#b91c1c' : tone === 'amber' ? '#b45309' : tone === 'green' ? '#047857' : '#0f172a'}">${esc(value)}</div>
+          <div class="detail">${esc(detail)}</div>
+        </div>
+      `).join('');
+      const rows = category.metrics.map(([metric, value, fraction, status, note]) => {
+        const [label, tone] = STATUS_LABEL[status] || [status, 'slate'];
+        return `<tr>
+          <td><strong>${esc(metric)}</strong></td>
+          <td class="num">${esc(value)}</td>
+          <td class="num">${esc(fraction)}</td>
+          <td>${pill(label, tone)}</td>
+          <td>${esc(note)}</td>
+        </tr>`;
+      }).join('');
+      return `
+        <div class="card" style="margin-bottom:16px">
+          <p class="section-label">Résultats clés</p>
+          <h3>Indicateurs principaux</h3>
+          <div class="key-grid">${keyCards}</div>
+        </div>
+        <div class="card" style="margin-bottom:16px">
+          <p class="section-label">Tableau des métriques</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Métrique</th><th class="num">Valeur</th><th class="num">Numérateur / dénominateur</th><th>Statut</th><th>Lecture / limite</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderChart(category) {
+      const chart = category.chart;
+      const bars = chart.items.map(([label, percent, value], index) => {
+        const tone = percent === 0 ? 'red' : percent < 35 ? 'amber' : percent >= 80 ? 'green' : '';
+        return `<div class="bar-row">
+          <div class="bar-label">${esc(label)}</div>
+          <div class="bar-track" role="img" aria-label="${esc(label)} : ${esc(value)}"><div class="bar-fill ${tone}" style="width:${Math.max(0, Math.min(100, percent))}%"></div></div>
+          <div class="bar-value">${esc(value)}</div>
+        </div>`;
+      }).join('');
+      let extra = '';
+      if (chart.signed) {
+        const value = chart.signed.value;
+        const position = ((value + 1) / 2) * 100;
+        extra = `<div style="margin-top:18px;border-top:1px solid var(--border);padding-top:14px">
+          <div class="bar-row" style="grid-template-columns:minmax(110px,180px) 1fr 70px">
+            <div class="bar-label">${esc(chart.signed.label)}</div>
+            <div style="position:relative;height:14px;border-radius:999px;background:linear-gradient(90deg,#fee2e2,#f1f5f9 50%,#dcfce7);border:1px solid var(--border)">
+              <span style="position:absolute;left:50%;top:-4px;bottom:-4px;width:1px;background:#94a3b8"></span>
+              <span title="J = ${esc(value)}" style="position:absolute;left:${position}%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);border-radius:50%;background:#dc2626;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)"></span>
+            </div>
+            <div class="bar-value">${esc(value.toFixed(2).replace('-', '−'))}</div>
+          </div>
+          <p class="small muted" style="margin:8px 0 0">Échelle de −1 (discrimination inverse) à +1 (discrimination favorable).</p>
+        </div>`;
+      }
+      return `<div class="chart">
+        <p class="chart-title">${esc(chart.title)}</p>
+        <p class="chart-desc">${esc(chart.desc)}</p>
+        <div class="bars">${bars}</div>
+        ${extra}
+      </div>`;
+    }
+
+    function renderMatrix(matrix) {
+      if (!matrix) return '';
+      return `<div class="chart" style="margin-top:16px">
+        <p class="chart-title">Matrice de confusion CLS</p>
+        <p class="chart-desc">Classe positive = présence d’un commentaire humain de revue. Lignes : classe réelle ; colonnes : prédiction.</p>
+        <div class="matrix" role="table" aria-label="Matrice de confusion">
+          <div class="axis"></div>
+          <div class="axis">Prédit : commentaire</div>
+          <div class="axis">Prédit : aucun commentaire</div>
+          <div class="axis">Réel : commentaire</div>
+          <div class="cell tp"><div class="v">${matrix.tp}</div><div class="l">Vrais positifs (TP)</div></div>
+          <div class="cell fn"><div class="v">${matrix.fn}</div><div class="l">Faux négatifs (FN)</div></div>
+          <div class="axis">Réel : aucun commentaire</div>
+          <div class="cell fp"><div class="v">${matrix.fp}</div><div class="l">Faux positifs (FP)</div></div>
+          <div class="cell tn"><div class="v">${matrix.tn}</div><div class="l">Vrais négatifs (TN)</div></div>
+        </div>
+      </div>`;
+    }
+
+    function renderCategory(id) {
+      const category = DATA.categories[id];
+      if (!category) return;
+      const statuses = category.statuses.map(([text, tone]) => pill(text, tone)).join('');
+      const list = (items) => `<ul class="list">${items.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>`;
+      document.getElementById(`panel-${id}`).innerHTML = `
+        <div class="card" style="margin-bottom:16px">
+          <div class="category-head">
+            <div>
+              <p class="section-label">Catégorie ${esc(id.replace('swebench_', 'SWE-bench ').toUpperCase())}</p>
+              <h2>${esc(category.title)}</h2>
+              <p>${esc(category.subtitle)}</p>
+            </div>
+            <div style="display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end">${statuses}</div>
+          </div>
+          <div class="meta-row" style="margin:0">
+            ${pill('Dataset : ' + category.dataset, 'slate')}
+            ${pill('Agent : ' + category.agent, 'slate')}
+            ${pill('Échantillon : ' + category.sample, 'indigo')}
+            ${pill('Lecture seule', 'slate')}
+          </div>
+        </div>
+        <div class="warning" style="margin-bottom:16px">${esc(category.warning)}</div>
+        ${renderMetrics(category)}
+        <div class="grid grid-2" style="margin-bottom:16px">
+          <div class="card" style="padding:16px">
+            <p class="section-label">Visualisations</p>
+            ${renderChart(category)}
+            ${renderMatrix(category.matrix)}
+          </div>
+          <div class="card">
+            <p class="section-label">Compréhension</p>
+            <h3>À retenir</h3>
+            <p class="small muted" style="margin-top:0">${esc(category.pedagogy)}</p>
+            <div class="grid grid-2" style="margin-top:16px">
+              <div><h3>Forces</h3>${list(category.analysis.strengths)}</div>
+              <div><h3>Améliorations</h3>${list(category.analysis.improvements)}</div>
+              <div><h3>Anomalies</h3>${list(category.analysis.anomalies)}</div>
+              <div><h3>Limites</h3>${list(category.analysis.limits)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function selectTab(id) {
+      if (id !== 'overview' && !DATA.categories[id]) id = 'overview';
+      document.querySelectorAll('.tab').forEach((tab) => {
+        tab.setAttribute('aria-selected', tab.dataset.tab === id ? 'true' : 'false');
+      });
+      document.querySelectorAll('.panel').forEach((panel) => {
+        panel.hidden = panel.id !== `panel-${id}`;
+      });
+      if (history.replaceState) history.replaceState(null, '', `#${id}`);
+      if (id !== 'overview') document.getElementById(`panel-${id}`).scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function init() {
+      renderOverview();
+      Object.keys(DATA.categories).forEach(renderCategory);
+      document.querySelectorAll('.tab').forEach((tab) => {
+        tab.addEventListener('click', () => selectTab(tab.dataset.tab));
+      });
+      const initial = (location.hash || '').replace('#', '');
+      selectTab(initial || 'overview');
+    }
+
+    init();
+  </script>
+</body>
+</html>
